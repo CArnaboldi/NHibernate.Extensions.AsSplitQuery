@@ -41,7 +41,10 @@ internal class EntityMapper
                 $"Could not find collection metadata for '{parentType.Name}.{collectionProperty.Name}'. Is it mapped as a collection?");
 
         if (collectionPersister.KeyColumnNames.Length > 1)
-            throw new NotSupportedException("AsSplitQuery does not support composite foreign keys for collections.");
+            throw new NotSupportedException(
+                $"AsSplitQuery does not support composite foreign keys for collection '{parentType.Name}.{collectionProperty.Name}'. " +
+                $"The collection uses {collectionPersister.KeyColumnNames.Length} key columns ({string.Join(", ", collectionPersister.KeyColumnNames)}). " +
+                "Use a single-column foreign key instead.");
 
         return collectionPersister.KeyColumnNames[0];
     }

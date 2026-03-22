@@ -55,6 +55,10 @@ public static class NHibernateLinqExtensions
     /// - Works best with ToListAsync(), ToList(), etc.
     /// - FirstAsync() and SingleAsync() may not load all collections
     /// - Composite foreign keys are not supported
+    /// - Async methods (ToListAsync, FirstAsync, etc.) execute synchronously internally.
+    ///   NHibernate's LINQ provider does not expose a truly async execution path for
+    ///   arbitrary expressions. CancellationToken is checked before execution but cannot
+    ///   cancel in-flight database operations. This matches NHibernate's own DefaultQueryProvider behavior.
     /// </para>
     /// <para>
     /// <b>Thread Safety:</b>

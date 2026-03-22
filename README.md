@@ -14,7 +14,7 @@ Similar to Entity Framework Core's `AsSplitQuery()`, this library provides an ex
 - ? **EF Core-like API** - Familiar `AsSplitQuery()` syntax
 - ? **50-100x Performance Improvement** - Dramatically faster queries with nested collections
 - ? **Thread-Safe** - Concurrent execution with reflection caching
-- ? **Full Async Support** - Works with `ToListAsync()`, `FirstAsync()`, `SingleAsync()`, etc.
+- ? **Async API Support** - Works with `ToListAsync()`, `FirstAsync()`, `SingleAsync()`, etc. (see [Limitations](#limitations) for async details)
 - ? **Automatic Collection Hydration** - Collections are properly initialized
 - ? **LINQ Integration** - Works with `Where()`, `OrderBy()`, `Skip()`, `Take()`, etc.
 - ? **Single Entity Support** - Works with `First()`, `FirstOrDefault()`, `Single()`, `SingleOrDefault()` and their async variants
@@ -40,8 +40,8 @@ using NHibernate.Extensions.AsSplitQuery;
 
 // Instead of this (cartesian explosion):
 var orders = await session.Query<Order>()
-    .FetchMany(o => o.OrderItems)      // Causes N×M rows
-    .ThenFetchMany(i => i.Product)     // Causes N×M×P rows!
+    .FetchMany(o => o.OrderItems)      // Causes Nï¿½M rows
+    .ThenFetchMany(i => i.Product)     // Causes Nï¿½Mï¿½P rows!
     .ToListAsync();
 
 // Use this (split queries):
@@ -118,13 +118,13 @@ var customer = await session.Query<Customer>()
 
 | Scenario | Without AsSplitQuery | With AsSplitQuery | Improvement |
 |----------|---------------------|-------------------|-------------|
-| 10 Orders × 10 Items | 100 rows | 20 rows (10+10) | **5x faster** |
-| 10 Orders × 10 Items × 5 Tags | 500 rows | 70 rows (10+10+50) | **7x faster** |
+| 10 Orders ï¿½ 10 Items | 100 rows | 20 rows (10+10) | **5x faster** |
+| 10 Orders ï¿½ 10 Items ï¿½ 5 Tags | 500 rows | 70 rows (10+10+50) | **7x faster** |
 | Complex 3-level hierarchy | 10,000+ rows | ~200 rows | **50-100x faster** |
 
 ### Memory Usage
 
-- **Standard eager loading**: O(N × M × P) - Exponential growth
+- **Standard eager loading**: O(N ï¿½ M ï¿½ P) - Exponential growth
 - **AsSplitQuery**: O(N + M + P) - Linear growth
 
 ## ?? Configuration
@@ -141,11 +141,17 @@ using NHibernate.Extensions.AsSplitQuery;
 - **.NET**: 6.0, 8.0, or .NET Standard 2.1
 - **Databases**: All NHibernate-supported databases (SQL Server, PostgreSQL, MySQL, Oracle, SQLite, etc.)
 
-## ?? Limitations
+## Limitations
 
-1. **Composite Keys**: Composite foreign keys are not currently supported.
+1. **Composite Foreign Keys**: Collections with composite foreign keys are not supported. A `NotSupportedException` will be thrown with a clear message. Use single-column foreign keys instead.
 
-2. **Transactions**: Works seamlessly within transactions - no special handling needed.
+2. **Supported Collection Mappings**: The library supports **Set** (`ISet<T>`), **Bag** (`IList<T>`), and **List** (`IList<T>`) collection mappings. **Map** (`IDictionary<K,V>`) and custom collection types are not supported and will throw `NotSupportedException`.
+
+3. **Async Execution**: Async methods (`ToListAsync()`, `FirstAsync()`, etc.) execute synchronously internally. NHibernate's LINQ provider does not expose a truly async execution path for arbitrary expressions. `CancellationToken` is checked before execution begins but cannot cancel in-flight database operations. This matches NHibernate's own `DefaultQueryProvider` behavior.
+
+4. **Singular Fetch (non-collection references)**: `Fetch()` (without `Many`) for single entity references is supported but less tested than collection fetching. If you encounter issues, please report them.
+
+5. **Transactions**: Works seamlessly within transactions - no special handling needed.
 
 ## ?? Testing
 

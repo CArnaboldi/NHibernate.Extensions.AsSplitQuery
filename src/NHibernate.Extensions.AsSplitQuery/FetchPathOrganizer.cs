@@ -29,10 +29,11 @@ internal class FetchPathOrganizer
     public List<object> FindParentEntities(
         FetchPath path,
         List<object> rootResults,
-        Dictionary<object, object> allEntities)
+        ProcessedEntityStore allEntities)
     {
-        return path.ParentPath == null
-            ? rootResults
-            : allEntities.Values.Where(e => e.GetType() == path.ParentEntityType).ToList();
+        if (path.ParentPath == null)
+            return rootResults;
+
+        return allEntities.GetByType(path.ParentEntityType);
     }
 }

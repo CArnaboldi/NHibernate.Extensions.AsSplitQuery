@@ -13,7 +13,7 @@ using NHibernate.Extensions.AsSplitQuery;
 var orders = await session.Query<Order>()
     .FetchMany(o => o.OrderItems)
     .ToListAsync();
-// Result: 1 query, N×M rows (if 10 orders with 5 items each = 50 rows)
+// Result: 1 query, Nï¿½M rows (if 10 orders with 5 items each = 50 rows)
 
 // With AsSplitQuery - Separate Queries
 var orders = await session.Query<Order>()
@@ -93,7 +93,7 @@ var orders = await session.Query<Order>()
     .Take(100)
     .ToListAsync();
 
-// Result: 1 query returning 5,000 rows (100 × 10 × 5)
+// Result: 1 query returning 5,000 rows (100 ï¿½ 10 ï¿½ 5)
 // Memory: ~50 MB (with duplicated order and item data)
 // Time: ~2,500ms
 ```
@@ -133,23 +133,33 @@ var orders = await session.Query<Order>()
 // Result: OrderItems collection will be empty but initialized
 ```
 
-### Single Result Workaround
+### Single Entity Queries
 
 ```csharp
-// ? Not recommended (may not load all collections)
+// FirstAsync works correctly and loads all collections
 var order = await session.Query<Order>()
     .Where(o => o.Id == orderId)
     .FetchMany(o => o.OrderItems)
+    .ThenFetchMany(i => i.Product)
     .AsSplitQuery()
     .FirstAsync();
 
-// ? Recommended workaround
-var orders = await session.Query<Order>()
-    .Where(o => o.Id == orderId)
+// Also works with SingleAsync, FirstOrDefaultAsync, SingleOrDefaultAsync
+var order = await session.Query<Order>()
+    .Where(o => o.Code == "ORD001")
     .FetchMany(o => o.OrderItems)
     .AsSplitQuery()
-    .ToListAsync();
-var order = orders.FirstOrDefault();
+    .SingleOrDefaultAsync();
+```
+
+### Unsupported Patterns
+
+```csharp
+// Composite foreign keys are NOT supported
+// If your collection uses a composite FK, you'll get a NotSupportedException
+
+// Map/Dictionary collections are NOT supported
+// Only Set (ISet<T>), Bag (IList<T>), and List (IList<T>) mappings work
 ```
 
 ## Transaction Safety
@@ -215,13 +225,13 @@ var orderItems = await session.Query<OrderItem>()
     .ToListAsync();
 ```
 
-### 2. Always Use ToListAsync() for Best Results
+### 2. Both Collection and Single Entity Methods Work
 
 ```csharp
-// ? Optimal
+// Collection queries
 var orders = await query.AsSplitQuery().ToListAsync();
 
-// ?? May have limitations
+// Single entity queries also load all collections
 var order = await query.AsSplitQuery().FirstAsync();
 ```
 

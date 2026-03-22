@@ -18,13 +18,6 @@ internal class FetchPathAnalyzer
     private readonly ISession _session;
     private readonly EntityMapper _entityMapper;
 
-    private static readonly HashSet<string> FetchMethodNames = new()
-    {
-        nameof(EagerFetchingExtensionMethods.Fetch),
-        nameof(EagerFetchingExtensionMethods.FetchMany),
-        nameof(EagerFetchingExtensionMethods.ThenFetch),
-        nameof(EagerFetchingExtensionMethods.ThenFetchMany)
-    };
 
     public FetchPathAnalyzer(ISession session)
     {
@@ -73,9 +66,7 @@ internal class FetchPathAnalyzer
 
         private bool _isFetchMethod(MethodInfo method)
         {
-            return method.IsGenericMethod
-                && FetchMethodNames.Contains(method.Name)
-                && method.DeclaringType == typeof(EagerFetchingExtensionMethods);
+            return FetchMethodHelper.IsFetchMethod(method);
         }
 
         private FetchPath _buildFetchPath(MethodCallExpression node)

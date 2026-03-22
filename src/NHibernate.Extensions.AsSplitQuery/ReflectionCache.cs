@@ -13,27 +13,36 @@ using System.Reflection;
 /// </summary>
 internal static class ReflectionCache
 {
-    private static readonly ConcurrentDictionary<Type, PropertyInfo> _idPropertyCache = new();
-    private static readonly ConcurrentDictionary<Type, FieldInfo> _wrappedSetFieldCache = new();
+    private static readonly ConcurrentDictionary<(ISessionFactory, Type), PropertyInfo> _idPropertyCache = new();
+    private static readonly ConcurrentDictionary<(Type, string), FieldInfo> _internalCollectionFieldCache = new();
     private static readonly ConcurrentDictionary<Type, MethodInfo> _addMethodCache = new();
     private static readonly ConcurrentDictionary<Type, MethodInfo> _clearMethodCache = new();
     private static readonly ConcurrentDictionary<(Type, Type), MethodInfo> _queryMethodCache = new();
     private static readonly ConcurrentDictionary<(Type, Type), Type> _genericTypeCache = new();
+    private static readonly ConcurrentDictionary<(MethodInfo, Type), MethodInfo> _genericMethodCache = new();
 
     /// <summary>
     /// Gets the ID property for an entity type, using cache when available.
     /// </summary>
     public static PropertyInfo GetIdProperty(Type entityType, ISessionImplementor session)
     {
-        return _idPropertyCache.GetOrAdd(entityType, type => _extractIdProperty(type, session));
+        var factory = session.Factory;
+        return _idPropertyCache.GetOrAdd((factory, entityType), key => _extractIdProperty(key.Item2, session));
     }
 
     /// <summary>
-    /// Gets the WrappedSet field from a PersistentCollection type, using cache when available.
+    /// Gets an internal collection field from a PersistentCollection type, using cache when available.
     /// </summary>
-    public static FieldInfo GetWrappedSetField(Type collectionType)
+    public static FieldInfo GetInternalCollectionField(Type collectionType, string fieldName)
     {
-        return _wrappedSetFieldCache.GetOrAdd(collectionType, _extractWrappedSetField);
+        return _internalCollectionFieldCache.GetOrAdd((collectionType, fieldName), key =>
+        {
+            var (type, name) = key;
+            return type.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                ?? throw new InvalidOperationException(
+                    $"Could not find field '{name}' on type '{type.Name}'. " +
+                    "This collection type may not be supported by AsSplitQuery.");
+        });
     }
 
     /// <summary>
@@ -69,16 +78,26 @@ internal static class ReflectionCache
     }
 
     /// <summary>
+    /// Gets a generic method specialization, using cache when available.
+    /// </summary>
+    public static MethodInfo MakeGenericMethod(MethodInfo genericMethod, Type typeArgument)
+    {
+        return _genericMethodCache.GetOrAdd((genericMethod, typeArgument),
+            key => key.Item1.MakeGenericMethod(key.Item2));
+    }
+
+    /// <summary>
     /// Clears all reflection caches. Useful for testing or when dealing with dynamic assemblies.
     /// </summary>
     public static void ClearAll()
     {
         _idPropertyCache.Clear();
-        _wrappedSetFieldCache.Clear();
+        _internalCollectionFieldCache.Clear();
         _addMethodCache.Clear();
         _clearMethodCache.Clear();
         _queryMethodCache.Clear();
         _genericTypeCache.Clear();
+        _genericMethodCache.Clear();
     }
 
     private static PropertyInfo _extractIdProperty(Type entityType, ISessionImplementor session)
@@ -87,12 +106,6 @@ internal static class ReflectionCache
         var idPropertyName = persister.IdentifierPropertyName;
         return entityType.GetProperty(idPropertyName, BindingFlags.Public | BindingFlags.Instance)
             ?? throw new InvalidOperationException($"Could not find ID property '{idPropertyName}' on type '{entityType.Name}'");
-    }
-
-    private static FieldInfo _extractWrappedSetField(Type collectionType)
-    {
-        return collectionType.GetField("WrappedSet", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
-            ?? throw new InvalidOperationException($"Could not find WrappedSet field on type '{collectionType.Name}'");
     }
 
     private static MethodInfo _extractAddMethod(Type collectionType)

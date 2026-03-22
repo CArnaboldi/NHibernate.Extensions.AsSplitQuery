@@ -21,6 +21,18 @@ internal class ChildQueryBuilder
         .GetMethods()
         .First(m => m.Name == "Fetch" && m.GetParameters().Length == 2);
 
+    private static readonly MethodInfo GenericContainsMethod = typeof(Enumerable)
+        .GetMethods()
+        .First(m => m.Name == nameof(Enumerable.Contains)
+            && m.GetParameters().Length == 2
+            && m.GetParameters()[0].ParameterType.GetGenericTypeDefinition() == typeof(IEnumerable<>));
+
+    private static readonly MethodInfo GenericWhereMethod = typeof(Queryable)
+        .GetMethods()
+        .First(m => m.Name == nameof(Queryable.Where)
+            && m.GetParameters().Length == 2
+            && m.GetParameters()[1].ParameterType.GetGenericArguments()[0].GetGenericTypeDefinition() == typeof(Func<,>));
+
     public ChildQueryBuilder(ISession session)
     {
         _session = session;
@@ -89,10 +101,7 @@ internal class ChildQueryBuilder
         var backRefProperty = Expression.Property(childParam, path.BackReferenceProperty);
         var parentIdAccess = Expression.Property(backRefProperty, parentIdProperty);
 
-        var containsMethod = typeof(Enumerable)
-            .GetMethods()
-            .First(m => m.Name == "Contains" && m.GetParameters().Length == 2)
-            .MakeGenericMethod(parentIdProperty.PropertyType);
+        var containsMethod = ReflectionCache.MakeGenericMethod(GenericContainsMethod, parentIdProperty.PropertyType);
 
         var ienumerableType = ReflectionCache.MakeGenericType(typeof(IEnumerable<>), parentIdProperty.PropertyType);
         
@@ -103,10 +112,7 @@ internal class ChildQueryBuilder
 
     private IQueryable _applyWhereClause(IQueryable query, Type entityType, Expression filterLambda)
     {
-        var whereMethod = typeof(Queryable)
-            .GetMethods()
-            .First(m => m.Name == "Where" && m.GetParameters().Length == 2)
-            .MakeGenericMethod(entityType);
+        var whereMethod = ReflectionCache.MakeGenericMethod(GenericWhereMethod, entityType);
 
         var whereCall = Expression.Call(null, whereMethod, query.Expression, filterLambda);
         return query.Provider.CreateQuery(whereCall);

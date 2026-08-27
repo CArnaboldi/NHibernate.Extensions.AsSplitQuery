@@ -47,8 +47,8 @@ the realistic case — exposed the defects below.
 ### Added
 - Explicit refusal, with a `NotSupportedException` naming the collection and the reason, of mappings
   a split query cannot reproduce faithfully: unidirectional one-to-many, many-to-many, element
-  collections, arrays, indexed collections, and collections carrying `order-by` or a `where`
-  fragment. Previously these either threw an opaque error or returned a collection that quietly
+  collections, arrays, indexed collections, parents with a composite identifier, and collections
+  carrying `order-by` or a `where` fragment. Previously these either threw an opaque error or returned a collection that quietly
   differed from a join fetch.
 - `AsSplitQueryOptions.ParentIdBatchSize` to tune the child query batch size.
 - Support for a collection fetch nested under a reference fetch

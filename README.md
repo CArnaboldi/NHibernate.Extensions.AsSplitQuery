@@ -165,7 +165,7 @@ would have produced.
 |---------|-----|
 | Unidirectional one-to-many | the child has no reference to filter on |
 | Many-to-many, element collections | the foreign key lives on a join table, not on the child |
-| Composite foreign key | the `IN` filter takes a single column |
+| Composite foreign key, or a parent with a composite identifier | the `IN` filter takes a single column |
 | `order-by` in the mapping | the child query would return database order instead |
 | Indexed collections (list with an index column, map) | the position column is not read back |
 | Arrays | positional, cannot be rebuilt from an unordered child query |

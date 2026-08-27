@@ -74,3 +74,85 @@ All files restructured. Final state: 0 warnings, 26/26 tests pass.
 - TestInfrastructure/SplitQueryTestBase.cs (98) — shared base class
 - TestInfrastructure/TestConnectionProvider.cs (53) — connection provider
 - TestInfrastructure/TestEntities.cs (27) — entity classes
+
+---
+
+## 2026-08-28 — Deep audit and v1.1.0 correctness release
+
+Request: fix the environment against claude-config, correct any issue or performance problem found,
+and give an honest assessment of how safe the library is.
+
+### Environment
+- `~/.claude/hooks/auto-approve-config.json` did not list this repo at all. Added
+  `c:/progetti.git/carnaboldi/nhibernate.extensions.assplitquery` to `readWritePaths` and
+  `gitCommitPushPaths`, mirrored into the claude-config repo and committed there (51c2057).
+- Project `CLAUDE.md` Git Policy updated to match: committing is allowed here now; push still waits
+  for the user, force-push/amend/remote changes stay hook-blocked everywhere.
+- Removed the empty root `QUICK_PUBLISH.md` (0 bytes) and repointed CLAUDE.md at `docs/QUICK_PUBLISH.md`.
+
+### The finding that reframed everything
+`SplitQueryTestBase` mapped every collection `CollectionLazy.NoLazy`. With NoLazy the collections are
+already initialized when the root query returns, so `_areCollectionsAlreadyInitialized` short-circuited
+and the library did **no work at all** during the tests. All 26 tests were green while exercising
+almost nothing — including the five transaction-safety tests.
+
+Flipping the mapping to `Lazy` made 2 of the 26 fail immediately, on the exact defect they were
+written to catch.
+
+### Probes (in-memory SQLite, lazy mappings) — measured, not assumed
+| Probe | Before | After |
+|---|---|---|
+| P1 two-level fetch, 3 roots | 3 statements (split works) | unchanged |
+| P2 `.Count()` after AsSplitQuery | `MappingException: No persister for: System.Int32` | returns the count |
+| P3 `.Select(projection)` | `MappingException: No persister for: System.String` | returns the values |
+| P4 `Fetch(x => x.ManyToOne)` | `InvalidOperationException: Could not find collection metadata` | works |
+| P7 first parent pre-initialized | `1:True, 2:False, 3:False` | `1:True, 2:True, 3:True` |
+| P9 1500 roots | 1 child query, **1500 `?` parameters** | 4 queries, 500 params each |
+| P12 clean session, split then `Flush()` | **`AssertionFailure: no collection snapshot for orphan delete`** | no exception, 0 writes |
+| P13 split, modify child, flush | AssertionFailure | exactly 1 UPDATE |
+| P14 split, add child, flush | AssertionFailure | exactly 1 INSERT |
+
+P12 is the headline: on a clean read-write session the library corrupted the persistence context.
+Root cause: the code populated the collection and called `AfterInitialize`, but never called
+`CollectionEntry.PostInitialize`, so the entry kept a null snapshot. NHibernate's own
+`CollectionLoadContext` does both.
+
+### Changes
+- `CollectionInitializer` — completes the entry with `PostInitialize(collection, persistenceContext)`;
+  skips collections already initialized instead of clearing and re-populating them (which could have
+  discarded unflushed changes and, with delete-orphan, deleted rows).
+- `ChildQueryBuilder` — parent ids batched via new `AsSplitQueryOptions.ParentIdBatchSize` (500).
+- `FetchLevelProcessor` — per-parent hydration decision, not first-parent-only; added the async path.
+- `SplitQueryExecutor` — one `ExecutionPlan` shared by a sync and a real async entry point; scalars
+  and projections delegated; result list typed from the expression element type, not row 0's runtime type.
+- `SplitQueryProvider.ExecuteAsync` — was `Task.FromResult(sync)`, now genuinely async end to end.
+- `ExpressionRewriter` — strips only collection fetches; reference fetches stay in the root query
+  (which is what EF Core does, and what killed the `Fetch()` crash). `SingleReferenceHydrator` and
+  `CollectionHydrator` were unreachable and are deleted.
+- New `CollectionFetchValidator` — refuses, with a named and explained `NotSupportedException`, every
+  mapping a plain child query cannot reproduce: unidirectional, many-to-many, element collections,
+  arrays, indexed collections, `order-by`, `where` fragments. This converts the worst failure mode
+  (silently different data) into a loud one.
+- `EntityMapper` — a scalar property sharing the FK column can no longer be mistaken for the back
+  reference; unidirectional collections get an actionable message.
+- `ReflectionCache` — id cache moved to a `ConditionalWeakTable`; it was pinning every
+  `ISessionFactory` it had ever seen.
+- `ProcessedEntityStore` / `EntityTypeResolver` — proxy-aware type resolution, and a fetch declared
+  on a base type now finds subclass instances.
+
+### Tests
+26 → 44. Mappings are lazy; new suites cover persistence-context safety, parent-id batching, query
+shapes (count/any/projection/reference fetch), and every refused mapping. Parallelization disabled:
+the batch-size option is process-wide and the connection provider hands out one in-memory database.
+
+### Docs
+README had literal `?` where emoji were meant — it ships inside the NuGet package. Rewritten, along
+with the limitations, the false ".NET 6.0 / .NET Standard 2.1" compatibility claim, and the unmeasured
+"50-100x faster" figure (replaced by row counts, which are what the technique actually changes).
+`RELEASE_SUMMARY.md` rewritten for 1.1.0; `PUBLISHING.md` release-notes template corrected.
+Version bumped to 1.1.0 with a full CHANGELOG entry.
+
+### Left open
+- Hydration still writes NHibernate 5.5 private fields (`WrappedSet`, `WrappedList`, `bag`). Fails
+  loudly, not silently, if a future NHibernate renames them — documented in RELEASE_SUMMARY.
+- Session-level filters on child queries are not proven equivalent to a join fetch's behaviour.

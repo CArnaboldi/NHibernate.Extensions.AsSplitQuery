@@ -6,20 +6,20 @@
 
 **Prevent cartesian explosion in NHibernate LINQ queries when eager loading multiple collections.**
 
-Similar to Entity Framework Core's `AsSplitQuery()`, this library provides an extension method that splits collection loading into separate database queries for optimal performance.
+Similar to Entity Framework Core's `AsSplitQuery()`, this library provides an extension method that
+splits collection loading into separate database queries.
 
-## ?? Features
+## Features
 
-- ? **Prevents Cartesian Product Explosion** - No more exponential data duplication
-- ? **EF Core-like API** - Familiar `AsSplitQuery()` syntax
-- ? **50-100x Performance Improvement** - Dramatically faster queries with nested collections
-- ? **Thread-Safe** - Concurrent execution with reflection caching
-- ? **Async API Support** - Works with `ToListAsync()`, `FirstAsync()`, `SingleAsync()`, etc. (see [Limitations](#limitations) for async details)
-- ? **Automatic Collection Hydration** - Collections are properly initialized
-- ? **LINQ Integration** - Works with `Where()`, `OrderBy()`, `Skip()`, `Take()`, etc.
-- ? **Single Entity Support** - Works with `First()`, `FirstOrDefault()`, `Single()`, `SingleOrDefault()` and their async variants
+- **Prevents cartesian product explosion** — no more multiplicative row duplication
+- **EF Core-like API** — familiar `AsSplitQuery()` syntax
+- **Genuinely asynchronous** — `ToListAsync()`, `FirstAsync()` and friends issue every round trip through NHibernate's async path
+- **Batched child queries** — a large root result set never produces an oversized `IN` clause
+- **LINQ integration** — works with `Where()`, `OrderBy()`, `Skip()`, `Take()`
+- **Single entity support** — `First()`, `FirstOrDefault()`, `Single()`, `SingleOrDefault()` and their async variants
+- **Fails loudly on mappings it cannot reproduce** — see [What can be split](#what-can-be-split)
 
-## ?? Installation
+## Installation
 
 ```bash
 dotnet add package NHibernate.Extensions.AsSplitQuery
@@ -31,7 +31,7 @@ Or via Package Manager:
 Install-Package NHibernate.Extensions.AsSplitQuery
 ```
 
-## ?? Usage
+## Usage
 
 ### Basic Example
 
@@ -40,24 +40,25 @@ using NHibernate.Extensions.AsSplitQuery;
 
 // Instead of this (cartesian explosion):
 var orders = await session.Query<Order>()
-    .FetchMany(o => o.OrderItems)      // Causes N�M rows
-    .ThenFetchMany(i => i.Product)     // Causes N�M�P rows!
+    .FetchMany(o => o.OrderItems)      // N x M rows
+    .ThenFetchMany(i => i.Tags)        // N x M x P rows
     .ToListAsync();
 
 // Use this (split queries):
 var orders = await session.Query<Order>()
     .FetchMany(o => o.OrderItems)
-    .ThenFetchMany(i => i.Product)
-    .AsSplitQuery()                    // ? Magic happens here
+    .ThenFetchMany(i => i.Tags)
+    .AsSplitQuery()
     .ToListAsync();
 ```
 
 **Result:**
-- **Before**: 1 query returning 1,000+ rows (cartesian product)
-- **After**: 3 separate queries returning only necessary data
+
+- **Before**: one query returning the full cartesian product
+- **After**: three queries returning only the rows that exist
   1. `SELECT * FROM Orders`
   2. `SELECT * FROM OrderItems WHERE OrderId IN (...)`
-  3. `SELECT * FROM Products WHERE OrderItemId IN (...)`
+  3. `SELECT * FROM Tags WHERE OrderItemId IN (...)`
 
 ### Advanced Example
 
@@ -66,7 +67,7 @@ var recentOrders = await session.Query<Order>()
     .Where(o => o.OrderDate > DateTime.Now.AddMonths(-1))
     .OrderBy(o => o.OrderDate)
     .FetchMany(o => o.OrderItems)
-    .ThenFetchMany(i => i.Product)
+    .ThenFetchMany(i => i.Tags)
     .FetchMany(o => o.Shipments)
     .AsSplitQuery()
     .Skip(20)
@@ -74,10 +75,11 @@ var recentOrders = await session.Query<Order>()
     .ToListAsync();
 ```
 
+Paging is applied to the root query alone, so `Skip`/`Take` count orders rather than joined rows.
+
 ### Single Entity Queries
 
 ```csharp
-// Works with FirstAsync() and loads all nested collections
 var customer = await session.Query<Customer>()
     .Where(c => c.Id == customerId)
     .FetchMany(c => c.Orders)
@@ -85,123 +87,136 @@ var customer = await session.Query<Customer>()
     .FetchMany(c => c.Addresses)
     .AsSplitQuery()
     .FirstAsync();
-
-// Also works with Single, FirstOrDefault, SingleOrDefault and their async variants
-var order = await session.Query<Order>()
-    .Where(o => o.Code == "ORD001")
-    .FetchMany(o => o.OrderItems)
-    .AsSplitQuery()
-    .SingleOrDefaultAsync();
 ```
 
-### Multiple Collections
+### Reference Fetches
+
+`Fetch()` and `ThenFetch()` on a many-to-one reference are left in the root query: a single-valued
+join multiplies no rows, so there is nothing to split and no extra round trip is spent.
 
 ```csharp
-var customer = await session.Query<Customer>()
-    .FetchMany(c => c.Orders)
-    .ThenFetchMany(o => o.OrderItems)
-    .FetchMany(c => c.Addresses)
+var items = await session.Query<OrderItem>()
+    .Fetch(i => i.Order)                 // stays a join in the root query
+    .ThenFetchMany(o => o.Shipments)     // split into its own query
     .AsSplitQuery()
     .ToListAsync();
 ```
 
-## ?? How It Works
+## How It Works
 
-1. **Analyzes** the LINQ expression tree to find all `FetchMany` and `ThenFetchMany` operations
-2. **Strips** fetch operations from the main query
-3. **Executes** the main query to get primary entities (collection or single entity)
-4. **Executes** separate queries for each collection level using `WHERE IN` clauses
-5. **Hydrates** collections manually and marks them as initialized
-6. **Prevents** lazy loading with proper NHibernate session management
+1. **Analyzes** the LINQ expression tree to find every `FetchMany` / `ThenFetchMany`
+2. **Strips** those collection fetches from the root query, leaving reference fetches in place
+3. **Executes** the root query to get the primary entities
+4. **Executes** one query per collection level, filtered by the parent identifiers in batches
+5. **Hydrates** the collections and registers them with the session exactly as NHibernate's own
+   collection loader does, snapshot included, so the session still flushes cleanly
 
-## ?? Performance Comparison
+## Rows Transferred
 
-| Scenario | Without AsSplitQuery | With AsSplitQuery | Improvement |
-|----------|---------------------|-------------------|-------------|
-| 10 Orders � 10 Items | 100 rows | 20 rows (10+10) | **5x faster** |
-| 10 Orders � 10 Items � 5 Tags | 500 rows | 70 rows (10+10+50) | **7x faster** |
-| Complex 3-level hierarchy | 10,000+ rows | ~200 rows | **50-100x faster** |
+The saving is structural: a join fetch transfers the product of the collection sizes, a split query
+transfers their sum.
 
-### Memory Usage
+| Scenario | Join fetch | Split query |
+|----------|-----------|-------------|
+| 10 orders, 10 items each | 100 rows | 20 rows (10 + 10) |
+| 10 orders, 10 items, 5 tags each | 500 rows | 70 rows (10 + 10 + 50) |
+| Three levels, 10 each | 1,000 rows | 30 rows |
 
-- **Standard eager loading**: O(N � M � P) - Exponential growth
-- **AsSplitQuery**: O(N + M + P) - Linear growth
+Row count is not the same as elapsed time: a split query trades one round trip for several, so the
+win grows with collection width and shrinks with network latency. Measure your own workload.
 
-## ?? Configuration
+## Configuration
 
-No configuration needed! Just add the using statement and call `.AsSplitQuery()`.
+No configuration is required. One knob is available for the child queries:
 
 ```csharp
-using NHibernate.Extensions.AsSplitQuery;
+// Maximum number of parent identifiers per child query IN clause. Default: 500.
+AsSplitQueryOptions.ParentIdBatchSize = 500;
 ```
 
-## ?? Compatibility
+The default keeps every statement inside SQL Server's 2100-parameter limit and Oracle's 1000-item
+`IN` list, and keeps the number of distinct statement shapes small so the server's plan cache is not
+flooded with one plan per result-set size.
 
-- **NHibernate**: 5.5.0 or higher
-- **.NET**: 6.0, 8.0, or .NET Standard 2.1
-- **Databases**: All NHibernate-supported databases (SQL Server, PostgreSQL, MySQL, Oracle, SQLite, etc.)
+## Compatibility
 
-## Limitations
+- **NHibernate**: 5.5.2 or higher
+- **.NET**: 8.0
+- **Databases**: all NHibernate-supported databases
 
-1. **Composite Foreign Keys**: Collections with composite foreign keys are not supported. A `NotSupportedException` will be thrown with a clear message. Use single-column foreign keys instead.
+## What Can Be Split
 
-2. **Supported Collection Mappings**: The library supports **Set** (`ISet<T>`), **Bag** (`IList<T>`), and **List** (`IList<T>`) collection mappings. **Map** (`IDictionary<K,V>`) and custom collection types are not supported and will throw `NotSupportedException`.
+A split query rebuilds a collection with `session.Query<TChild>().Where(c => ids.Contains(c.Parent.Id))`.
+That statement carries none of the mapping's own restrictions, so the library refuses — with a
+`NotSupportedException` naming the collection and the reason — any mapping whose result it could not
+reproduce faithfully. It never returns a collection that quietly differs from what a join fetch
+would have produced.
 
-3. **Async Execution**: Async methods (`ToListAsync()`, `FirstAsync()`, etc.) execute synchronously internally. NHibernate's LINQ provider does not expose a truly async execution path for arbitrary expressions. `CancellationToken` is checked before execution begins but cannot cancel in-flight database operations. This matches NHibernate's own `DefaultQueryProvider` behavior.
+**Supported**
 
-4. **Singular Fetch (non-collection references)**: `Fetch()` (without `Many`) for single entity references is supported but less tested than collection fetching. If you encounter issues, please report them.
+- One-to-many collections mapped as **set** (`ISet<T>`), **bag** or **list** (`IList<T>`)
+- Bidirectional associations: the child must expose the many-to-one reference back to the parent
+- Single-column foreign keys
+- Any depth of `ThenFetchMany`, and any number of sibling `FetchMany` calls
 
-5. **Transactions**: Works seamlessly within transactions - no special handling needed.
+**Refused with a clear exception**
 
-## ?? Testing
+| Mapping | Why |
+|---------|-----|
+| Unidirectional one-to-many | the child has no reference to filter on |
+| Many-to-many, element collections | the foreign key lives on a join table, not on the child |
+| Composite foreign key | the `IN` filter takes a single column |
+| `order-by` in the mapping | the child query would return database order instead |
+| Indexed collections (list with an index column, map) | the position column is not read back |
+| Arrays | positional, cannot be rebuilt from an unordered child query |
 
-The library includes comprehensive integration tests with real NHibernate and SQLite in-memory database.
+**Not split, by design**
+
+- `Fetch()` / `ThenFetch()` on a many-to-one — kept in the root query
+- Queries returning scalars or projections (`Count()`, `Any()`, `Select(...)`) — executed directly
+
+## Behaviour Notes
+
+- **Collections already loaded in the session are left alone.** Their contents, including unflushed
+  changes, are authoritative; the split query hydrates only the parents that still need it.
+- **Transactions**: no special handling needed. Hydration adds nothing to the flush.
+- **Thread safety**: the reflection caches are concurrent. An `ISession` itself is not thread-safe,
+  and this library does not change that.
+- **A collection under a reference fetch** (`Fetch(x => x.Ref).ThenFetchMany(r => r.Items)`) is
+  split normally; the reference targets loaded by the root query are used as the parents.
+
+## Testing
+
+Integration tests run against real NHibernate on an in-memory SQLite database, with lazy collection
+mappings so the split path is genuinely exercised, and an interceptor asserting the statements
+actually issued.
 
 ```bash
-cd tests/NHibernate.Extensions.AsSplitQuery.Tests
 dotnet test
 ```
 
-**Test Coverage:**
-- ? Basic split query execution
-- ? Nested collections (ThenFetchMany)
-- ? Multiple fetch paths
-- ? LINQ operations (Where, OrderBy, Skip, Take)
-- ? Single entity queries (First, FirstOrDefault, Single, SingleOrDefault, and async variants)
-- ? Empty collections
-- ? Transaction safety
-- ? Dirty checking
-- ? Rollback behavior
+**Covered:** split execution and nested collections; multiple fetch paths; `Where`/`OrderBy`/`Skip`/`Take`;
+single-entity queries sync and async; empty collections; parent-id batching; scalar and projection
+queries; reference fetches; transaction safety, dirty checking and rollback; flush cleanliness after
+hydration; already-loaded collections; every refused mapping.
 
-## ?? Contributing
+## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+Contributions are welcome. Please feel free to submit a Pull Request.
 
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
-## ?? License
+## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
-## ?? Acknowledgments
+## Acknowledgments
 
 - Inspired by Entity Framework Core's `AsSplitQuery()` feature
 - Built for the NHibernate community
-- Special thanks to all contributors
 
-## ?? Support
+## Support
 
-- ?? [Report a bug](https://github.com/CArnaboldi/NHibernate.Extensions.AsSplitQuery/issues)
-- ?? [Request a feature](https://github.com/CArnaboldi/NHibernate.Extensions.AsSplitQuery/issues)
-- ?? [Documentation](https://github.com/CArnaboldi/NHibernate.Extensions.AsSplitQuery/wiki)
-
-## ?? Star History
-
-If this library helped you, please ? star the repository!
+- [Report a bug](https://github.com/CArnaboldi/NHibernate.Extensions.AsSplitQuery/issues)
+- [Request a feature](https://github.com/CArnaboldi/NHibernate.Extensions.AsSplitQuery/issues)
 
 ---
 

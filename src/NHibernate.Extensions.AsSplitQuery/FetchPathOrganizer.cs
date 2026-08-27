@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 using NHibernate.Extensions.AsSplitQuery.Models;
 
@@ -21,19 +21,5 @@ internal class FetchPathOrganizer
             .OrderBy(g => g.Key)
             .Select(g => g.ToList())
             .ToList();
-    }
-
-    /// <summary>
-    /// Finds all parent entities for a given fetch path.
-    /// </summary>
-    public List<object> FindParentEntities(
-        FetchPath path,
-        List<object> rootResults,
-        ProcessedEntityStore allEntities)
-    {
-        if (path.ParentPath == null)
-            return rootResults;
-
-        return allEntities.GetByType(path.ParentEntityType);
     }
 }

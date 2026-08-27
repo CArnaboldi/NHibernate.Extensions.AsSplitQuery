@@ -2,18 +2,28 @@ using NHibernate.Collection;
 using NHibernate.Engine;
 using NHibernate.Persister.Collection;
 using System;
-using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using NHibernate.Extensions.AsSplitQuery.Models;
 
 namespace NHibernate.Extensions.AsSplitQuery;
 
 /// <summary>
-/// Handles the hydration (population) of entity collections with loaded child entities.
-/// Ensures collections are properly initialized in NHibernate's persistence context.
+/// Populates the mapped collections of the parent entities with the children loaded by the split
+/// query, and registers them with the session exactly as NHibernate's own collection loader would.
 /// </summary>
+/// <remarks>
+/// This is the one class that reaches into NHibernate internals: it writes the backing field of the
+/// persistent collection wrapper and drives the persistence-context bookkeeping by hand. The
+/// bookkeeping has three steps and all three are load-bearing:
+/// <list type="number">
+/// <item>the backing field must hold the right concrete collection type for the wrapper;</item>
+/// <item><c>AfterInitialize</c> flips the wrapper to initialized and drains queued operations;</item>
+/// <item><c>CollectionEntry.PostInitialize</c> stores the snapshot NHibernate diffs against at
+/// flush time. Skipping it leaves the entry half-loaded and flushing then fails with
+/// <c>AssertionFailure: no collection snapshot for orphan delete</c>.</item>
+/// </list>
+/// </remarks>
 internal class CollectionInitializer
 {
     public void HydrateCollections(
@@ -22,119 +32,96 @@ internal class CollectionInitializer
         List<object> childEntities,
         ISessionImplementor sessionImpl)
     {
-        var childrenByParent = _groupChildrenByParent(path, childEntities, sessionImpl);
-        var roleName = $"{path.ParentEntityType.FullName}.{path.CollectionProperty.Name}";
-        var collectionPersister = sessionImpl.Factory.GetCollectionPersister(roleName);
+        var collectionPersister = sessionImpl.Factory.GetCollectionPersister(path.RoleName);
+        var parentIdProperty = ReflectionCache.GetIdProperty(path.ParentEntityType, sessionImpl);
+        var childrenByParentId = _groupChildrenByParentId(path, childEntities, parentIdProperty);
 
         foreach (var parent in parentEntities)
         {
-            _hydrateParentCollection(parent, path, childrenByParent, collectionPersister, sessionImpl);
+            _hydrateParentCollection(parent, path, parentIdProperty, childrenByParentId, collectionPersister, sessionImpl);
         }
     }
 
-    private Dictionary<object, List<object>> _groupChildrenByParent(
+    private Dictionary<object, List<object>> _groupChildrenByParentId(
         FetchPath path,
         List<object> childEntities,
-        ISessionImplementor sessionImpl)
+        PropertyInfo parentIdProperty)
     {
         var grouped = new Dictionary<object, List<object>>();
-        var parentIdProperty = ReflectionCache.GetIdProperty(path.ParentEntityType, sessionImpl);
 
         foreach (var child in childEntities)
         {
-            var backRef = path.BackReferenceProperty.GetValue(child);
-            if (backRef == null) continue;
+            var parentId = _readParentId(child, path, parentIdProperty);
+            if (parentId == null)
+                continue;
 
-            var parentId = parentIdProperty.GetValue(backRef);
-            if (parentId == null) continue;
-
-            if (!grouped.ContainsKey(parentId))
-                grouped[parentId] = new List<object>();
-
-            grouped[parentId].Add(child);
+            if (!grouped.TryGetValue(parentId, out var siblings))
+            {
+                siblings = new List<object>();
+                grouped[parentId] = siblings;
+            }
+            siblings.Add(child);
         }
 
         return grouped;
     }
 
+    private object? _readParentId(object child, FetchPath path, PropertyInfo parentIdProperty)
+    {
+        var backRef = path.BackReferenceProperty!.GetValue(child);
+        return backRef == null ? null : parentIdProperty.GetValue(backRef);
+    }
+
     private void _hydrateParentCollection(
         object parent,
         FetchPath path,
-        Dictionary<object, List<object>> childrenByParent,
+        PropertyInfo parentIdProperty,
+        Dictionary<object, List<object>> childrenByParentId,
         ICollectionPersister collectionPersister,
         ISessionImplementor sessionImpl)
     {
-        var parentIdProperty = ReflectionCache.GetIdProperty(path.ParentEntityType, sessionImpl);
         var parentId = parentIdProperty.GetValue(parent);
+        if (parentId == null)
+            return;
 
-        if (parentId == null) return;
+        var persistentCollection = PersistentCollectionResolver.Resolve(parent, parentId, path, collectionPersister, sessionImpl);
+        if (persistentCollection == null || persistentCollection.WasInitialized)
+            return;
 
-        var collectionKey = new CollectionKey(collectionPersister, parentId);
-        var persistentCollection = _getPersistentCollection(collectionKey, parent, path, sessionImpl);
-
-        if (persistentCollection == null) return;
-
-        if (!persistentCollection.WasInitialized)
-        {
-            _initializeCollection(persistentCollection, path, parentId, childrenByParent, collectionPersister, sessionImpl);
-        }
-        else
-        {
-            _updateExistingCollection(persistentCollection, parentId, childrenByParent);
-        }
-    }
-
-    private IPersistentCollection? _getPersistentCollection(
-        CollectionKey collectionKey,
-        object parent,
-        FetchPath path,
-        ISessionImplementor sessionImpl)
-    {
-        var persistentCollection = sessionImpl.PersistenceContext.GetCollection(collectionKey) as IPersistentCollection;
-
-        if (persistentCollection == null)
-        {
-            var tempCollection = path.CollectionProperty.GetValue(parent);
-            if (tempCollection != null)
-                persistentCollection = tempCollection as IPersistentCollection;
-        }
-
-        return persistentCollection;
+        childrenByParentId.TryGetValue(parentId, out var children);
+        _initializeCollection(persistentCollection, path, children, collectionPersister, parentId, sessionImpl);
     }
 
     private void _initializeCollection(
         IPersistentCollection persistentCollection,
         FetchPath path,
-        object parentId,
-        Dictionary<object, List<object>> childrenByParent,
+        List<object>? children,
         ICollectionPersister collectionPersister,
+        object parentId,
         ISessionImplementor sessionImpl)
     {
         var collectionTypeName = persistentCollection.GetType().Name;
-        var backingCollection = _createAndPopulateBackingCollection(collectionTypeName, path, parentId, childrenByParent);
+        var backingCollection = _createAndPopulateBackingCollection(collectionTypeName, path, children);
+
         _setInternalCollectionField(persistentCollection, collectionTypeName, backingCollection);
-        _registerCollectionAsInitialized(persistentCollection, collectionPersister, parentId, sessionImpl);
-        _callAfterInitialize(persistentCollection, collectionPersister);
+        persistentCollection.AfterInitialize(collectionPersister);
+        _registerAsLoaded(persistentCollection, collectionPersister, parentId, sessionImpl);
     }
 
-    private object _createAndPopulateBackingCollection(
-        string collectionTypeName,
-        FetchPath path,
-        object parentId,
-        Dictionary<object, List<object>> childrenByParent)
+    private object _createAndPopulateBackingCollection(string collectionTypeName, FetchPath path, List<object>? children)
     {
         var backingGenericType = _getBackingCollectionType(collectionTypeName);
         var concreteType = ReflectionCache.MakeGenericType(backingGenericType, path.ChildEntityType);
         var backingCollection = Activator.CreateInstance(concreteType)
-            ?? throw new InvalidOperationException($"Failed to create backing collection of type {concreteType.FullName}");
+            ?? throw new InvalidOperationException($"Failed to create backing collection of type {concreteType.FullName}.");
 
-        if (childrenByParent.TryGetValue(parentId, out var children))
+        if (children == null)
+            return backingCollection;
+
+        var addMethod = ReflectionCache.GetAddMethod(concreteType);
+        foreach (var child in children)
         {
-            var addMethod = ReflectionCache.GetAddMethod(concreteType);
-            foreach (var child in children)
-            {
-                addMethod.Invoke(backingCollection, new[] { child });
-            }
+            addMethod.Invoke(backingCollection, new[] { child });
         }
 
         return backingCollection;
@@ -147,9 +134,7 @@ internal class CollectionInitializer
         if (collectionTypeName.Contains("Bag") || collectionTypeName.Contains("List"))
             return typeof(List<>);
 
-        throw new NotSupportedException(
-            $"AsSplitQuery does not support the collection type '{collectionTypeName}'. " +
-            "Supported types: Set (ISet<T>), Bag (IList<T>), List (IList<T>).");
+        throw new NotSupportedException(_unsupportedCollectionMessage(collectionTypeName));
     }
 
     private static string _getInternalFieldName(string collectionTypeName)
@@ -161,56 +146,38 @@ internal class CollectionInitializer
         if (collectionTypeName.Contains("Bag"))
             return "bag";
 
-        throw new NotSupportedException(
-            $"AsSplitQuery does not support the collection type '{collectionTypeName}'. " +
-            "Supported types: Set (ISet<T>), Bag (IList<T>), List (IList<T>).");
+        throw new NotSupportedException(_unsupportedCollectionMessage(collectionTypeName));
+    }
+
+    private static string _unsupportedCollectionMessage(string collectionTypeName)
+    {
+        return $"AsSplitQuery does not support the collection type '{collectionTypeName}'. " +
+               "Supported types: Set (ISet<T>), Bag (IList<T>), List (IList<T>). " +
+               "Map, array and identifier-bag collections must be loaded without AsSplitQuery.";
     }
 
     private void _setInternalCollectionField(IPersistentCollection persistentCollection, string collectionTypeName, object backingCollection)
     {
         var fieldName = _getInternalFieldName(collectionTypeName);
-        var collectionType = persistentCollection.GetType();
-        var field = ReflectionCache.GetInternalCollectionField(collectionType, fieldName);
+        var field = ReflectionCache.GetInternalCollectionField(persistentCollection.GetType(), fieldName);
         field.SetValue(persistentCollection, backingCollection);
     }
 
-    private void _registerCollectionAsInitialized(
+    private void _registerAsLoaded(
         IPersistentCollection persistentCollection,
         ICollectionPersister collectionPersister,
         object parentId,
         ISessionImplementor sessionImpl)
     {
-        var collectionEntry = sessionImpl.PersistenceContext.GetCollectionEntry(persistentCollection);
+        var persistenceContext = sessionImpl.PersistenceContext;
+        var collectionEntry = persistenceContext.GetCollectionEntry(persistentCollection);
 
         if (collectionEntry == null)
         {
-            sessionImpl.PersistenceContext.AddInitializedCollection(collectionPersister, persistentCollection, parentId);
+            persistenceContext.AddInitializedCollection(collectionPersister, persistentCollection, parentId);
+            collectionEntry = persistenceContext.GetCollectionEntry(persistentCollection);
         }
-    }
 
-    private void _callAfterInitialize(IPersistentCollection persistentCollection, ICollectionPersister collectionPersister)
-    {
-        persistentCollection.AfterInitialize(collectionPersister);
-    }
-
-    private void _updateExistingCollection(
-        IPersistentCollection persistentCollection,
-        object parentId,
-        Dictionary<object, List<object>> childrenByParent)
-    {
-        var collection = persistentCollection as ICollection;
-        if (collection == null) return;
-
-        var clearMethod = ReflectionCache.GetClearMethod(collection.GetType());
-        clearMethod?.Invoke(collection, null);
-
-        if (childrenByParent.TryGetValue(parentId, out var children))
-        {
-            var addMethod = ReflectionCache.GetAddMethod(collection.GetType());
-            foreach (var child in children)
-            {
-                addMethod.Invoke(collection, new[] { child });
-            }
-        }
+        collectionEntry?.PostInitialize(persistentCollection, persistenceContext);
     }
 }

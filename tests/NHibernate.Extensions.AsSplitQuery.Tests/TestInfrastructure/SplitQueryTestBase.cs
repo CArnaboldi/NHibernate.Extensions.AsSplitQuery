@@ -51,7 +51,7 @@ public abstract class SplitQueryTestBase : IDisposable
                     c.Key(k => k.Column("OrderId"));
                     c.Inverse(true);
                     c.Cascade(Cascade.All | Cascade.DeleteOrphans);
-                    c.Lazy(CollectionLazy.NoLazy);
+                    c.Lazy(CollectionLazy.Lazy);
                 },
                 r => r.OneToMany());
         });
@@ -67,7 +67,7 @@ public abstract class SplitQueryTestBase : IDisposable
                     c.Key(k => k.Column("PhaseId"));
                     c.Inverse(true);
                     c.Cascade(Cascade.All | Cascade.DeleteOrphans);
-                    c.Lazy(CollectionLazy.NoLazy);
+                    c.Lazy(CollectionLazy.Lazy);
                 },
                 r => r.OneToMany());
         });
@@ -89,7 +89,36 @@ public abstract class SplitQueryTestBase : IDisposable
         new SchemaExport(configuration).Execute(false, true, false, _connection, null);
     }
 
-    public void Dispose()
+    /// <summary>
+    /// Inserts a fully connected graph: <paramref name="orders"/> orders, each with
+    /// <paramref name="phasesPerOrder"/> phases, each with <paramref name="downtimesPerPhase"/>
+    /// downtimes. Returns through a session of its own so the querying session starts empty.
+    /// </summary>
+    protected void Seed(int orders, int phasesPerOrder, int downtimesPerPhase)
+    {
+        using var session = _sessionFactory.OpenSession();
+        using var transaction = session.BeginTransaction();
+
+        for (var o = 1; o <= orders; o++)
+        {
+            var order = new TestOrder { Code = $"ORD{o:000}" };
+            for (var p = 1; p <= phasesPerOrder; p++)
+            {
+                var phase = new TestPhase { Name = $"Phase{p}", Order = order };
+                for (var d = 1; d <= downtimesPerPhase; d++)
+                    phase.Downtimes.Add(new TestDowntime { Reason = $"Reason{d}", Phase = phase });
+                order.Phases.Add(phase);
+            }
+            session.Save(order);
+        }
+
+        transaction.Commit();
+    }
+
+    protected ISession OpenSession(SqlCapturingInterceptor interceptor)
+        => _sessionFactory.WithOptions().Interceptor(interceptor).OpenSession();
+
+    public virtual void Dispose()
     {
         _sessionFactory?.Dispose();
         _connection?.Close();

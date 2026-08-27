@@ -2,6 +2,7 @@ namespace NHibernate.Extensions.AsSplitQuery.Models;
 
 using System;
 using System.Reflection;
+
 /// <summary>
 /// Represents a fetch path in the query expression tree.
 /// Contains information about the parent-child relationship and how to load the data.
@@ -10,11 +11,12 @@ internal class FetchPath
 {
     /// <summary>
     /// Indicates if this fetch path loads a collection (true) or a single reference (false).
+    /// Only collection paths are split into a separate query.
     /// </summary>
     public bool IsCollection { get; set; }
 
     /// <summary>
-    /// The type of the parent entity that contains the collection or reference.
+    /// The type of the parent entity that declares the fetched property.
     /// </summary>
     public required Type ParentEntityType { get; set; }
 
@@ -26,12 +28,13 @@ internal class FetchPath
     /// <summary>
     /// The property on the parent entity that holds the collection or reference.
     /// </summary>
-    public required PropertyInfo CollectionProperty { get; set; }
+    public required PropertyInfo FetchedProperty { get; set; }
 
     /// <summary>
     /// The property on the child entity that references back to the parent (foreign key).
+    /// Set for collection paths only; a reference path is resolved by the root query itself.
     /// </summary>
-    public required PropertyInfo BackReferenceProperty { get; set; }
+    public PropertyInfo? BackReferenceProperty { get; set; }
 
     /// <summary>
     /// The parent fetch path if this is a nested fetch (ThenFetch).
@@ -46,8 +49,7 @@ internal class FetchPath
     public int Depth { get; set; }
 
     /// <summary>
-    /// List of additional properties to fetch on the child entities.
-    /// Used for nested fetch chains.
+    /// The NHibernate collection role, e.g. <c>My.Namespace.Order.Items</c>.
     /// </summary>
-    public List<PropertyInfo> NestedFetches { get; set; } = new List<PropertyInfo>();
+    public string RoleName => $"{ParentEntityType.FullName}.{FetchedProperty.Name}";
 }

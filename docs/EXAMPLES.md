@@ -154,12 +154,57 @@ var order = await session.Query<Order>()
 
 ### Unsupported Patterns
 
-```csharp
-// Composite foreign keys are NOT supported
-// If your collection uses a composite FK, you'll get a NotSupportedException
+A split query rebuilds a collection with a plain child query, which carries none of the mapping's
+own restrictions. Every mapping whose result that query could not reproduce is refused with a
+`NotSupportedException` naming the collection and the reason, so a wrong collection is never
+returned silently.
 
-// Map/Dictionary collections are NOT supported
-// Only Set (ISet<T>), Bag (IList<T>), and List (IList<T>) mappings work
+```csharp
+// Refused: the child has no reference to filter on
+class Order { public virtual IList<Line> Lines { get; set; } }   // <bag><key column="OrderId"/>
+class Line  { /* no Order property */ }
+
+// Refused: the foreign key lives on a join table
+map.Set(x => x.Tags, c => c.Table("OrderTags"), r => r.ManyToMany(m => m.Column("TagId")));
+
+// Refused: the child query would return database order instead of the mapped order
+map.Set(x => x.Lines, c => c.OrderBy(l => l.Position), r => r.OneToMany());
+
+// Refused: composite foreign key, indexed collection (list/map), array
+
+// Supported: bidirectional one-to-many, single-column key, set/bag/list, any nesting depth
+```
+
+Fetch these collections without `AsSplitQuery()`, or load them in a query of their own.
+
+### Query Shapes That Are Not Split
+
+```csharp
+// Reference fetches stay in the root query: a single-valued join multiplies no rows
+var items = await session.Query<OrderItem>()
+    .Fetch(i => i.Order)                 // join, no extra round trip
+    .ThenFetchMany(o => o.Shipments)     // split into its own query
+    .AsSplitQuery()
+    .ToListAsync();
+
+// Scalars and projections are executed directly - there is no graph to rebuild
+var count = session.Query<Order>().FetchMany(o => o.OrderItems).AsSplitQuery().Count();
+var codes = session.Query<Order>().FetchMany(o => o.OrderItems).AsSplitQuery().Select(o => o.Code).ToList();
+```
+
+### Large Result Sets
+
+```csharp
+// Parent identifiers are batched so no child query exceeds the database's parameter limit.
+// Default 500; SQL Server allows 2100 parameters per command, Oracle 1000 items per IN list.
+AsSplitQueryOptions.ParentIdBatchSize = 500;
+```
+
+### Collections Already Loaded
+
+```csharp
+// A collection the session already initialized is left untouched, unflushed changes included.
+// Only the parents that still need loading are hydrated.
 ```
 
 ## Transaction Safety

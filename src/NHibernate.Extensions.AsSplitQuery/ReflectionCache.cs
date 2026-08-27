@@ -1,10 +1,11 @@
-namespace NHibernate.Extensions.AsSplitQuery;
+﻿namespace NHibernate.Extensions.AsSplitQuery;
 
 using NHibernate;
 using NHibernate.Engine;
 using NHibernate.Persister.Entity;
 using System;
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Reflection;
 
 /// <summary>
@@ -13,10 +14,11 @@ using System.Reflection;
 /// </summary>
 internal static class ReflectionCache
 {
-    private static readonly ConcurrentDictionary<(ISessionFactory, Type), PropertyInfo> _idPropertyCache = new();
+    // A weak table rather than a plain dictionary keyed by the factory: the cache is static and a
+    // strong key would keep every disposed SessionFactory, and its whole metamodel, alive forever.
+    private static readonly ConditionalWeakTable<ISessionFactory, ConcurrentDictionary<Type, PropertyInfo>> _idPropertyCache = new();
     private static readonly ConcurrentDictionary<(Type, string), FieldInfo> _internalCollectionFieldCache = new();
     private static readonly ConcurrentDictionary<Type, MethodInfo> _addMethodCache = new();
-    private static readonly ConcurrentDictionary<Type, MethodInfo> _clearMethodCache = new();
     private static readonly ConcurrentDictionary<(Type, Type), MethodInfo> _queryMethodCache = new();
     private static readonly ConcurrentDictionary<(Type, Type), Type> _genericTypeCache = new();
     private static readonly ConcurrentDictionary<(MethodInfo, Type), MethodInfo> _genericMethodCache = new();
@@ -26,8 +28,8 @@ internal static class ReflectionCache
     /// </summary>
     public static PropertyInfo GetIdProperty(Type entityType, ISessionImplementor session)
     {
-        var factory = session.Factory;
-        return _idPropertyCache.GetOrAdd((factory, entityType), key => _extractIdProperty(key.Item2, session));
+        var perFactoryCache = _idPropertyCache.GetOrCreateValue(session.Factory);
+        return perFactoryCache.GetOrAdd(entityType, type => _extractIdProperty(type, session));
     }
 
     /// <summary>
@@ -51,14 +53,6 @@ internal static class ReflectionCache
     public static MethodInfo GetAddMethod(Type collectionType)
     {
         return _addMethodCache.GetOrAdd(collectionType, _extractAddMethod);
-    }
-
-    /// <summary>
-    /// Gets the Clear method for a collection type, using cache when available.
-    /// </summary>
-    public static MethodInfo GetClearMethod(Type collectionType)
-    {
-        return _clearMethodCache.GetOrAdd(collectionType, _extractClearMethod);
     }
 
     /// <summary>
@@ -86,20 +80,6 @@ internal static class ReflectionCache
             key => key.Item1.MakeGenericMethod(key.Item2));
     }
 
-    /// <summary>
-    /// Clears all reflection caches. Useful for testing or when dealing with dynamic assemblies.
-    /// </summary>
-    public static void ClearAll()
-    {
-        _idPropertyCache.Clear();
-        _internalCollectionFieldCache.Clear();
-        _addMethodCache.Clear();
-        _clearMethodCache.Clear();
-        _queryMethodCache.Clear();
-        _genericTypeCache.Clear();
-        _genericMethodCache.Clear();
-    }
-
     private static PropertyInfo _extractIdProperty(Type entityType, ISessionImplementor session)
     {
         var persister = (AbstractEntityPersister)session.Factory.GetEntityPersister(entityType.FullName);
@@ -112,12 +92,6 @@ internal static class ReflectionCache
     {
         return collectionType.GetMethod("Add")
             ?? throw new InvalidOperationException($"Could not find Add method on type '{collectionType.Name}'");
-    }
-
-    private static MethodInfo _extractClearMethod(Type collectionType)
-    {
-        return collectionType.GetMethod("Clear")
-            ?? throw new InvalidOperationException($"Could not find Clear method on type '{collectionType.Name}'");
     }
 
     private static MethodInfo _extractQueryMethod((Type sessionType, Type entityType) key)

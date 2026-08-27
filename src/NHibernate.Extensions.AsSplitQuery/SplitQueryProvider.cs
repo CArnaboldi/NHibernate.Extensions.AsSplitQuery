@@ -1,4 +1,4 @@
-using NHibernate;
+﻿using NHibernate;
 using NHibernate.Engine;
 using NHibernate.Impl;
 using NHibernate.Linq;
@@ -53,16 +53,14 @@ internal class SplitQueryProvider : IQueryProvider, INhQueryProvider
     }
 
     /// <summary>
-    /// Executes the query asynchronously. Note: the split query execution is synchronous internally
-    /// because NHibernate's LINQ provider (<c>INhQueryProvider.Execute</c>) does not expose
-    /// a truly async execution path for arbitrary expressions. This matches NHibernate's own
-    /// <c>DefaultQueryProvider.ExecuteAsync</c> behavior. The <paramref name="cancellationToken"/>
-    /// is checked before execution begins but cannot cancel in-flight database operations.
+    /// Executes the query asynchronously. The root query and every child query are issued through
+    /// the underlying provider's asynchronous path, so no thread is held while the database works.
     /// </summary>
-    public Task<TResult> ExecuteAsync<TResult>(Expression expression, CancellationToken cancellationToken)
+    public async Task<TResult> ExecuteAsync<TResult>(Expression expression, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(Execute<TResult>(expression));
+        var result = await _splitQueryExecutor.ExecuteAsync(expression, cancellationToken).ConfigureAwait(false);
+        return result == null ? default! : (TResult)result;
     }
 
     // Delegate all other INhQueryProvider methods to the underlying provider

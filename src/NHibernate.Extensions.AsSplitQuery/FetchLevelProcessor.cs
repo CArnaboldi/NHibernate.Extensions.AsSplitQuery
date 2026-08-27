@@ -3,30 +3,31 @@ using NHibernate.Linq;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using NHibernate.Extensions.AsSplitQuery.Models;
 
 namespace NHibernate.Extensions.AsSplitQuery;
 
 /// <summary>
-/// Processes fetch levels by executing child queries and hydrating collections for each fetch path.
+/// Walks the fetch paths depth by depth, loading each level's children with its own query and
+/// handing them to the collection initializer. Shallower levels run first so a nested fetch always
+/// finds its parents already materialized.
 /// </summary>
 internal class FetchLevelProcessor
 {
     private readonly INhQueryProvider _underlyingProvider;
-    private readonly FetchPathOrganizer _fetchPathOrganizer;
     private readonly ChildQueryBuilder _childQueryBuilder;
-    private readonly CollectionHydrator _collectionHydrator;
+    private readonly CollectionInitializer _collectionInitializer;
 
     public FetchLevelProcessor(
         INhQueryProvider underlyingProvider,
-        FetchPathOrganizer fetchPathOrganizer,
         ChildQueryBuilder childQueryBuilder,
-        CollectionHydrator collectionHydrator)
+        CollectionInitializer collectionInitializer)
     {
         _underlyingProvider = underlyingProvider;
-        _fetchPathOrganizer = fetchPathOrganizer;
         _childQueryBuilder = childQueryBuilder;
-        _collectionHydrator = collectionHydrator;
+        _collectionInitializer = collectionInitializer;
     }
 
     public void ProcessAllFetchLevels(
@@ -35,80 +36,134 @@ internal class FetchLevelProcessor
         ProcessedEntityStore processedEntities,
         ISessionImplementor sessionImpl)
     {
-        foreach (var level in fetchLevels)
+        foreach (var path in fetchLevels.SelectMany(level => level))
         {
-            foreach (var path in level)
+            var work = _planFetchPath(path, rootResults, processedEntities, sessionImpl);
+            if (work == null)
+                continue;
+
+            var childResults = new List<object>();
+            foreach (var childQuery in work.ChildQueries)
             {
-                _executeAndHydrateFetchPath(path, rootResults, processedEntities, sessionImpl);
+                _collectResults(_underlyingProvider.Execute(childQuery.Expression), childResults);
             }
+
+            _applyChildren(work, childResults, processedEntities, sessionImpl);
         }
     }
 
-    private void _executeAndHydrateFetchPath(
+    public async Task ProcessAllFetchLevelsAsync(
+        List<List<FetchPath>> fetchLevels,
+        List<object> rootResults,
+        ProcessedEntityStore processedEntities,
+        ISessionImplementor sessionImpl,
+        CancellationToken cancellationToken)
+    {
+        foreach (var path in fetchLevels.SelectMany(level => level))
+        {
+            var work = _planFetchPath(path, rootResults, processedEntities, sessionImpl);
+            if (work == null)
+                continue;
+
+            var childResults = new List<object>();
+            foreach (var childQuery in work.ChildQueries)
+            {
+                var result = await _underlyingProvider
+                    .ExecuteAsync<object>(childQuery.Expression, cancellationToken)
+                    .ConfigureAwait(false);
+                _collectResults(result, childResults);
+            }
+
+            _applyChildren(work, childResults, processedEntities, sessionImpl);
+        }
+    }
+
+    /// <summary>
+    /// Resolves the parents of one fetch path and builds its child queries, or returns null when
+    /// the path needs no database work. Reference paths are settled here: the root query already
+    /// loaded them, and registering their targets lets a nested collection fetch find its parents.
+    /// </summary>
+    private FetchWork? _planFetchPath(
         FetchPath path,
         List<object> rootResults,
         ProcessedEntityStore allEntities,
         ISessionImplementor sessionImpl)
     {
-        var parentEntities = _fetchPathOrganizer.FindParentEntities(path, rootResults, allEntities);
+        var candidateParents = path.ParentPath == null ? rootResults : allEntities.GetByType(path.ParentEntityType);
 
-        if (!parentEntities.Any() || _areCollectionsAlreadyInitialized(path, parentEntities, sessionImpl))
-            return;
-
-        var childQuery = _childQueryBuilder.BuildQuery(path, parentEntities, sessionImpl);
-        var childResults = _executeChildQuery(childQuery);
-
-        if (!childResults.Any())
-            return;
-
-        _addChildEntitiesToProcessed(childResults, allEntities, sessionImpl);
-        _collectionHydrator.Hydrate(path, parentEntities, childResults, sessionImpl);
-    }
-
-    private bool _areCollectionsAlreadyInitialized(
-        FetchPath path,
-        List<object> parentEntities,
-        ISessionImplementor sessionImpl)
-    {
-        var firstParent = parentEntities.FirstOrDefault();
-        if (firstParent == null) return true;
-
-        var roleName = $"{path.ParentEntityType.FullName}.{path.CollectionProperty.Name}";
-        var collectionPersister = sessionImpl.Factory.GetCollectionPersister(roleName);
-        var parentIdProperty = ReflectionCache.GetIdProperty(path.ParentEntityType, sessionImpl);
-        var parentId = parentIdProperty.GetValue(firstParent);
-
-        var collectionKey = new NHibernate.Engine.CollectionKey(collectionPersister, parentId);
-        var persistentCollection = sessionImpl.PersistenceContext.GetCollection(collectionKey) as NHibernate.Collection.IPersistentCollection;
-
-        if (persistentCollection == null)
+        if (!path.IsCollection)
         {
-            var tempCollection = path.CollectionProperty.GetValue(firstParent);
-            persistentCollection = tempCollection as NHibernate.Collection.IPersistentCollection;
+            _registerReferenceTargets(path, candidateParents, allEntities, sessionImpl);
+            return null;
         }
 
-        return persistentCollection?.WasInitialized ?? false;
+        var parents = _selectParentsNeedingHydration(path, candidateParents, sessionImpl);
+        if (parents.Count == 0)
+            return null;
+
+        return new FetchWork(path, parents, _childQueryBuilder.BuildQueries(path, parents, sessionImpl));
     }
 
-    private List<object> _executeChildQuery(IQueryable childQuery)
-    {
-        var result = _underlyingProvider.Execute(childQuery.Expression);
-        if (result == null)
-            return new List<object>();
-        return ((IEnumerable)result).Cast<object>().ToList();
-    }
-
-    private void _addChildEntitiesToProcessed(
+    private void _applyChildren(
+        FetchWork work,
         List<object> childResults,
         ProcessedEntityStore allEntities,
         ISessionImplementor sessionImpl)
     {
-        foreach (var child in childResults)
+        _registerEntities(childResults, allEntities, sessionImpl);
+        _collectionInitializer.HydrateCollections(work.Path, work.Parents, childResults, sessionImpl);
+    }
+
+    private void _collectResults(object? queryResult, List<object> destination)
+    {
+        if (queryResult != null)
+            destination.AddRange(((IEnumerable)queryResult).Cast<object>());
+    }
+
+    /// <summary>
+    /// Keeps only the parents whose collection is still unloaded. Testing one representative parent
+    /// would silently leave every other parent unhydrated whenever the session already held one of
+    /// them, and re-populating an initialized collection would discard unflushed changes.
+    /// </summary>
+    private List<object> _selectParentsNeedingHydration(FetchPath path, List<object> candidateParents, ISessionImplementor sessionImpl)
+    {
+        var collectionPersister = sessionImpl.Factory.GetCollectionPersister(path.RoleName);
+        var parentIdProperty = ReflectionCache.GetIdProperty(path.ParentEntityType, sessionImpl);
+
+        return candidateParents
+            .Where(parent =>
+            {
+                var parentId = parentIdProperty.GetValue(parent);
+                return parentId != null
+                    && PersistentCollectionResolver.NeedsHydration(parent, parentId, path, collectionPersister, sessionImpl);
+            })
+            .ToList();
+    }
+
+    private void _registerReferenceTargets(
+        FetchPath path,
+        List<object> parents,
+        ProcessedEntityStore allEntities,
+        ISessionImplementor sessionImpl)
+    {
+        var targets = parents
+            .Select(parent => path.FetchedProperty.GetValue(parent))
+            .Where(target => target != null)
+            .Select(target => target!)
+            .ToList();
+
+        _registerEntities(targets, allEntities, sessionImpl);
+    }
+
+    private void _registerEntities(List<object> entities, ProcessedEntityStore allEntities, ISessionImplementor sessionImpl)
+    {
+        foreach (var entity in entities)
         {
-            var childType = child.GetType();
-            var persister = sessionImpl.GetEntityPersister(childType.FullName, child);
-            var id = persister.GetIdentifier(child);
-            allEntities.Add(childType, id, child);
+            var entityType = EntityTypeResolver.Resolve(entity);
+            var persister = sessionImpl.GetEntityPersister(entityType.FullName, entity);
+            allEntities.Add(entityType, persister.GetIdentifier(entity), entity);
         }
     }
+
+    private sealed record FetchWork(FetchPath Path, List<object> Parents, List<IQueryable> ChildQueries);
 }

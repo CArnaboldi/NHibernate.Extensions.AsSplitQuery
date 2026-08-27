@@ -17,7 +17,7 @@ This is a **single-repo, single-purpose** open-source library. No related reposi
 - [docs/EXAMPLES.md](docs/EXAMPLES.md) — detailed usage examples
 
 ### Publishing
-- [QUICK_PUBLISH.md](QUICK_PUBLISH.md) — quick publish reference
+- [docs/QUICK_PUBLISH.md](docs/QUICK_PUBLISH.md) — quick publish reference
 - [docs/BUILD_AND_PUBLISH.md](docs/BUILD_AND_PUBLISH.md) — full build and publish guide
 - [docs/PUBLISHING.md](docs/PUBLISHING.md) — NuGet publishing details
 - [docs/RELEASE_SUMMARY.md](docs/RELEASE_SUMMARY.md) — release summary
@@ -136,9 +136,10 @@ After **every** substep:
 
 ### Git Policy — HARD RULES
 
-- **NEVER** run `git commit` or `git push` — blocked by hooks
-- Present changes, then **wait for the user** to commit
-- Proceed with task completion only after user confirms the commit
+- Committing is allowed in this repo (granted 2026-08-28; the hook allowlist carries the path)
+- Review `git status` and `git diff --staged` and stage deliberately — never blind `git add -A`
+- Present the change set before pushing, and wait for the user to ask for the push
+- `git push --force`, `git commit --amend` and remote modification stay blocked everywhere
 
 ---
 

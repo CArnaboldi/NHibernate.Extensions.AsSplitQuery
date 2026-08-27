@@ -173,20 +173,18 @@ git push origin v1.0.0
 4. Release title: `v1.0.0 - Initial Release`
 5. Description:
    ```markdown
-   ## ?? Initial Release
+   ## Release
 
-   First stable release of NHibernate.Extensions.AsSplitQuery!
+   ### Features
+   - Prevents cartesian explosion in NHibernate LINQ queries
+   - Works with all query methods: `ToList()`, `First()`, `Single()`, and their async variants
+   - Supports nested collections with `FetchMany` and `ThenFetchMany`
+   - Rows transferred grow with the sum of the collection sizes instead of their product
+   - Genuinely asynchronous execution
+   - Full transaction support; the session still flushes cleanly after hydration
+   - Mappings a split query cannot reproduce faithfully are refused with an explicit exception
 
-   ### ? Features
-   - ? Prevents cartesian explosion in NHibernate LINQ queries
-   - ? Works with all query methods: `ToList()`, `First()`, `Single()`, and their async variants
-   - ? Supports nested collections with `FetchMany` and `ThenFetchMany`
-   - ? 50-100x performance improvement for complex queries
-   - ? Full transaction support
-   - ? Thread-safe with concurrent reflection caching
-   - ? Comprehensive test coverage (26 tests)
-
-   ### ?? Installation
+   ### Installation
    ```bash
    dotnet add package NHibernate.Extensions.AsSplitQuery
    ```

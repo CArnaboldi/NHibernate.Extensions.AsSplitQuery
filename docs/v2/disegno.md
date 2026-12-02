@@ -224,7 +224,7 @@ oppure un controllo nel build) cerca nel sorgente gli spazi dei nomi vietati.
 
 ## 10. Fase 2: passi e stima
 
-Stima = stima umana / 3. Il fatto della fase 1 è misurato sull'orologio (05:01-05:35, ~0,6 h).
+Stima = stima umana / 3. Il fatto della fase 1 è misurato sull'orologio (05:01-05:30, ~0,5 h).
 
 | Passo | Umano | Orologio |
 |---|---|---|
@@ -237,7 +237,7 @@ Stima = stima umana / 3. Il fatto della fase 1 è misurato sull'orologio (05:01-
 | P7 Verifica sul percorso vero (la sonda rifatta sulla libreria) e misure finali byte/viaggi | 2 h | 0,7 h |
 | **Totale fase 2** | 21 h / 31 h | **~7 h senza test / ~10,3 h con test** |
 
-Effort intero: ~7,6 h senza test (dentro le 7-8 h del brief); **~11 h con test, +40 %** oltre la taglia del brief
+Effort intero: ~7,5 h senza test (dentro le 7-8 h del brief); **~11 h con test, +40 %** oltre la taglia del brief
 (regola del ri-perimetro: lo segnalo, decide l'utente con la scelta dei test).
 
 ## 11. Criteri di accettazione

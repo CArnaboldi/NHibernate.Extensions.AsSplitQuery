@@ -175,6 +175,6 @@ task TASK-4 (Brainstorming).
     composite funzionanti;
   - `Skip/Take` in sottoquery non è traducibile da NHibernate (scartato il «tutto in un batch»);
   - SQL Server rifiuta oltre 2.100 parametri anche divisi fra query dello stesso batch: lotti di radici.
-- **05:35** Disegno scritto in `docs/v2/disegno.md`; registro `docs/decisioni-utente.md` (U1-U3). Decisioni aperte
+- **05:28** Disegno scritto in `docs/v2/disegno.md`; registro `docs/decisioni-utente.md` (U1-U3). Decisioni aperte
   D1-D5 (test, target .NET, sessione per la forma «proprietario come entità», modo filtro, task-3). Stima fase 2:
   ~7 h senza test, ~10,3 h con test. In attesa della scelta dei test e del via.

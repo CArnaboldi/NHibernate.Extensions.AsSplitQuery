@@ -1,7 +1,7 @@
 # AsSplitQuery 2.0 — disegno (fase 1)
 
-2026-12-02, worker `assplit-v2`, ramo `v2-public-api`. Stato: **proposta**, in attesa della scelta dei test e del via
-alla fase 2. Brief: [brief.md](brief.md). Registro delle decisioni dell'utente: [../decisioni-utente.md](../decisioni-utente.md).
+2026-12-02, worker `assplit-v2`, ramo `v2-public-api`. Stato: **proposta**; D2-D5 decise dal direttore il 02/12
+(§12), in attesa della scelta dei test (D1, utente) e del via alla fase 2. Brief: [brief.md](brief.md). Registro delle decisioni dell'utente: [../decisioni-utente.md](../decisioni-utente.md).
 
 Fonti lette: valutazione `TRIM.Direction/docs/analisi/2026-12-02-paging-splitquery/` (`dossier.md` §3 e §5,
 `critica-fable.md`, sonda `sonde/ProbeSplitPaging`), codice 1.1.0 di questo repository (`6dd37f4`).
@@ -50,7 +50,7 @@ Assunzione che lega il costruito alle parole: «solo api pubbliche» = tipi e me
 scopo per cui sono pubblici, senza riflessione, senza leggere stato interno e senza replicare a mano il caricamento
 delle collezioni. `DefaultQueryProvider.Session` è pubblica ma porta a `ISessionImplementor` (`NHibernate.Engine`,
 interfaccia SPI): la si passa soltanto al costruttore pubblico di `NhQueryable<T>`, non la si usa. Se il direttore o
-l'utente la considerano fuori da «solo api pubbliche», l'alternativa è in D3.
+l'utente la considerano fuori da «solo api pubbliche», l'alternativa è in D3 (deciso dal direttore: si usa, §7).
 
 ## 2. API pubblica 2.0
 
@@ -177,7 +177,7 @@ collezione e non ne attraversa nessun'altra in fetch.
 | Tutto in un batch, rami filtrati con la query paginata come sottoquery | NHibernate non traduce `Skip/Take` in sottoquery (`ArgumentException` di re-linq, MsSql2008, MsSql2012 e SQLite, casi G4/L) | impossibile |
 | Batch fetching pubblico (`batch-size` 50 sul mapping, poi `NHibernateUtil.Initialize`) | 27 viaggi, 1.956 righe, **59 KB** (G5) | non come strategia: dipende dal mapping dell'utente e i viaggi crescono con collezioni × lotti. Da citare nel README come alternativa per chi ha già `batch-size` e rete veloce |
 | Conteggio + radici in future, poi rami | 2 viaggi in tutto (G6) | è `ToFuture()` |
-| Senza paging, «modo filtro»: rami con lo stesso `Where` dell'utente invece delle radici | 850 radici: 1 viaggio, 2.711 KB, 475 ms (O1) contro 5 viaggi, 2.721 KB, 938 ms (O2) | rimandata (D4): più veloce sui risultati grandi, ma i rami rivalutano il filtro e non vedono esattamente le radici caricate |
+| Senza paging, «modo filtro»: rami con lo stesso `Where` dell'utente invece delle radici | 850 radici: 1 viaggio, 2.711 KB, 475 ms (O1) contro 5 viaggi, 2.721 KB, 938 ms (O2) | fuori dalla 2.0 (D4), **possibile evoluzione**: più veloce sui risultati grandi senza paging, ma i rami rivalutano il filtro e non vedono esattamente le radici caricate |
 | `Select(reference).Distinct().FetchMany(bag)` al posto del proprietario come entità | corretto in sonda (U2) | scartata: `DISTINCT` collassa i duplicati legittimi di bag di elementi e many-to-many, e fallisce su colonne LOB (`text`, `xml`, CLOB) |
 
 ## 7. Semantica garantita e superficie di NHibernate usata
@@ -198,7 +198,18 @@ Superficie usata (tutta pubblica): `System.Linq.Queryable` ed `Expression`; `NHi
 `EagerFetchingExtensionMethods` (Fetch*), `LinqExtensionMethods` (`ToFuture`, `ToListAsync`, `FirstAsync`…),
 `IFutureEnumerable<T>`, `IQueryProvider.CreateQuery<T>`; per la sola forma «proprietario come entità»:
 `DefaultQueryProvider.Session` e il costruttore `NhQueryable<T>(ISessionImplementor)`. Nessun `NHibernate.Impl`,
-`NHibernate.Persister`, nessuna `PersistenceContext`, nessuna riflessione. Una guardia di codice (un test, se scelti,
+`NHibernate.Persister`, nessuna `PersistenceContext`, nessuna riflessione.
+
+**Il punto più vicino agli interni, e perché lo si accetta (D3, deciso il 2026-12-02).** `DefaultQueryProvider.Session`
+è l'unico contatto che non è LINQ pubblico: richiede che il provider della query sia il `DefaultQueryProvider` di
+NHibernate (o una sua sottoclasse) e restituisce un `ISessionImplementor`, interfaccia SPI. Lo si accetta perché:
+tipo e proprietà sono pubblici e stabili da NHibernate 3; la sessione non si usa, si passa soltanto al costruttore
+pubblico `NhQueryable<T>(ISessionImplementor)`, la stessa via che percorre `session.Query<T>()`; serve solo per le
+bag/liste sotto il primo livello, quindi le query che non hanno quella forma non lo toccano; l'alternativa senza
+sessione (`DISTINCT`, §6) dà risultati sbagliati in silenzio, quella con un parametro esplicito complica l'API per
+tutti. Se il provider della query non è un `DefaultQueryProvider`, `AsSplitQuery()` solleva una
+`NotSupportedException` che nomina la collezione e dice che la forma «proprietario come entità» richiede il provider
+LINQ predefinito di NHibernate. Una guardia di codice (un test, se scelti,
 oppure un controllo nel build) cerca nel sorgente gli spazi dei nomi vietati.
 
 ## 8. Piattaforma
@@ -207,8 +218,9 @@ oppure un controllo nel build) cerca nel sorgente gli spazi dei nomi vietati.
   `NHibernate >= 5.5.2` (invariata), suite su 5.7.1 con una seconda esecuzione su 5.5.2 (proprietà MSBuild
   `NHibernateVersion`).
 - **.NET**: il supporto di .NET 8 è finito il 10/11/2026; .NET 10 è la LTS corrente. Una libreria `net8.0` gira su
-  .NET 8, 9 e 10 senza cambi, e la libreria non usa API nuove. Proposta: pacchetto `net8.0` (copertura più ampia),
-  test su `net10.0`. In alternativa `netstandard2.0` per gli utenti NHibernate su .NET Framework (D2).
+  .NET 8, 9 e 10 senza cambi, e la libreria non usa API nuove. Deciso (D2): pacchetto `net8.0` (copertura più
+  ampia), test su `net10.0`, `NHibernate >= 5.5.2`. Scartato per ora `netstandard2.0` (utenti NHibernate su .NET
+  Framework).
 
 ## 9. Rischi
 
@@ -250,7 +262,7 @@ Effort intero: ~7,5 h senza test (dentro le 7-8 h del brief); **~11 h con test, 
 - **AC4** Viaggi = 1 + numero di lotti, indipendente dal numero di radici, figli e reference sotto le collezioni;
   unica eccezione i proprietari nascosti da un filtro di classe (§7).
 - **AC5** Nessuna riflessione su tipi di NHibernate; nessun uso di `NHibernate.Impl`, `NHibernate.Persister`,
-  `NHibernate.Engine` salvo il passaggio di `ISessionImplementor` descritto in §7 (se D3 = a).
+  `NHibernate.Engine` salvo il passaggio di `ISessionImplementor` descritto in §7 (D3).
 - **AC6** Ogni forma non ammessa (§4) solleva `NotSupportedException` con l'operatore nel messaggio, prima di
   qualsiasi SQL.
 - **AC7** `ToFuture` mette la query radice nel batch della sessione (conteggio + radici in un viaggio); le varianti
@@ -264,11 +276,11 @@ Effort intero: ~7,5 h senza test (dentro le 7-8 h del brief); **~11 h con test, 
 
 | # | Chi | Domanda | Raccomandazione |
 |---|---|---|---|
-| D1 | utente | Test sì/no (TDD) per la fase 2 | sì: l'oracolo della sonda è già il test giusto (AC2), e i 49 test 1.x provano interni che spariscono |
-| D2 | utente | Target del pacchetto: `net8.0` o anche `netstandard2.0` | `net8.0`, test su `net10.0` |
-| D3 | direttore / utente | Forma «proprietario come entità»: (a) sessione da `DefaultQueryProvider.Session` (pubblica, nessun cambio d'API); (b) parametro esplicito `AsSplitQuery(session)` sempre; (c) rifiutare le bag/liste sotto il primo livello | (a): copre tutto senza toccare l'API, rifiuto esplicito nel caso raro |
-| D4 | utente | Modo filtro per le query senza paging (1 viaggio invece di 1 + lotti) | non in 2.0 |
-| D5 | direttore | `backlog/tasks/task-3` chiede di adeguare CLAUDE.md e test alle direttive di squadra «prima di qualsiasi altro lavoro» e contiene riferimenti aziendali | da decidere insieme a D1 |
+| D1 | utente | Test sì/no (TDD) per la fase 2 | **aperta**; raccomandato sì: l'oracolo della sonda è già il test giusto (AC2), e i 49 test 1.x provano interni che spariscono |
+| D2 | direttore | Target del pacchetto: `net8.0` o anche `netstandard2.0` | **decisa 2026-12-02**: `net8.0`, test su `net10.0`, `NHibernate >= 5.5.2` |
+| D3 | direttore | Forma «proprietario come entità»: (a) sessione da `DefaultQueryProvider.Session`; (b) parametro esplicito `AsSplitQuery(session)`; (c) rifiutare le bag/liste sotto il primo livello | **decisa 2026-12-02**: (a), con eccezione esplicita se il provider non è un `DefaultQueryProvider` (§7) |
+| D4 | direttore | Modo filtro per le query senza paging (1 viaggio invece di 1 + lotti) | **decisa 2026-12-02**: fuori dalla 2.0; possibile evoluzione (§6, misura O1/O2) |
+| D5 | direttore | `backlog/tasks/task-3` (direttive di squadra sui test, riferimenti aziendali) | **decisa 2026-12-02**: resta com'è, fuori da questo lavoro; la porta il direttore all'utente |
 
 ## 13. Assunzioni
 

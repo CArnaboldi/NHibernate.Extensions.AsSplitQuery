@@ -16,5 +16,10 @@ public sealed class SplitQuery<T>
     }
 
     /// <summary>Executes the query and returns the roots, in query order, with their fetched collections loaded.</summary>
-    public List<T> ToList() => _shape.Provider.CreateQuery<T>(_shape.RootExpression).ToList();
+    public List<T> ToList()
+    {
+        var roots = _shape.Provider.CreateQuery<T>(_shape.RootExpression).ToList();
+        SplitQueryExecutor.LoadCollections(_shape, roots.Cast<object>().ToList());
+        return roots;
+    }
 }

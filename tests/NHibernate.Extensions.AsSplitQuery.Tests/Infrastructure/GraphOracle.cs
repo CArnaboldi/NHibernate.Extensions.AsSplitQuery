@@ -48,7 +48,7 @@ public static class GraphOracle
     public static List<string> Signatures<T>(ISession session, IEnumerable<T> roots, bool strict, params string[] paths)
         => roots.Select(root => string.Join(" | ", paths.Select(path => _sign(session, root, path.Split('.'), 0, strict)))).ToList();
 
-    private static List<string> _keys<T>(ISession session, IEnumerable<T> roots) => roots.Select(r => _key(session, r!)).ToList();
+    private static List<string> _keys<T>(ISession session, IEnumerable<T> roots) => roots.Select(r => r == null ? "null" : _key(session, r)).ToList();
 
     private static string _sign(ISession session, object? value, string[] segments, int index, bool strict)
     {

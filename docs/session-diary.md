@@ -182,3 +182,22 @@ Ramo `v2-public-api`. Brief in `docs/v2/brief.md`, task TASK-4.
 - **06:20** D1: test sì (U4). Pulizia: il repository è pubblico (U5), tolti dai documenti del ramo i riferimenti a
   contesti esterni alla libreria; brief riscritto come brief tecnico; task-3 riscritto come convenzione del progetto.
   Commit nuovo, storia non riscritta.
+
+## 2026-12-02 — AsSplitQuery 2.0, fase 2: implementazione in TDD
+
+Piano in `docs/v2/piano.md` (T1-T7), task TASK-4 In Progress. Codice della libreria e dei test interamente in inglese
+(file già in inglese, libreria pubblica); documenti di lavoro in italiano.
+
+- **05:45 T1** (`a9cb7d1`): tolti gli interni 1.x e i 44 test 1.x; harness nuovo: modello della sonda (+ bag di
+  valori, idbag, mappa), 1.600 ordini, database condiviso SQLite o SQL Server (`ASSPLIT_TEST_SQLSERVER`), oracolo
+  `GraphOracle` (radici in ordine = query semplice; firma del grafo senza istruzioni SQL = lazy load in sessione
+  nuova). Contatore dei viaggi = `Statistics.PrepareStatementCount`: nella sonda coincide coi viaggi misurati.
+- **05:48 T2** (`7e7c66d`): analizzatore a lista ammessa, albero dei fetch, query radice. Scoperta: `Cacheable`,
+  `CacheMode`, `CacheRegion`, `Timeout` in NHibernate 5 sono realizzati con `WithOptions` e non compaiono
+  nell'espressione: il test di rifiuto non poteva diventare verde, quindi sono ammessi (disegno §4). Aggiunto il
+  rifiuto di `IStatelessSession`.
+- **05:50 T3** (`dc8ce87`): archi al primo livello come futures in un viaggio; `MethodInfo` presi da lambda tipizzate.
+- **05:53 T4** (`384a862`): archi profondi, forma «proprietario come entità», rifiuto D3. Rossi visti sull'oracolo
+  saltando gli archi profondi; sabotaggi: senza la forma «proprietario» `BagUnderASharedOwner` fallisce (duplicati,
+  caso G7), senza archi `CompositeKeyRoot` fallisce. Suite 30/30 su SQLite e su SQL Server (`probe_assplit_t…`
+  cancellato, verificato 0 database rimasti).

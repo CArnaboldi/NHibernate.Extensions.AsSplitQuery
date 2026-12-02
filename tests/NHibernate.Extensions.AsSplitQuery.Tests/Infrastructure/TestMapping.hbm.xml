@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<hibernate-mapping xmlns="urn:nhibernate-mapping-2.2" assembly="NHibernate.Extensions.AsSplitQuery.Tests"
+                   namespace="NHibernate.Extensions.AsSplitQuery.Tests.Infrastructure" default-lazy="true">
+  <class name="Customer" table="TCustomer">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Name"/>
+    <bag name="Contacts" inverse="true"><key column="CustomerId"/><one-to-many class="Contact"/></bag>
+  </class>
+  <class name="Contact" table="TContact">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Mail"/>
+    <many-to-one name="Customer" column="CustomerId"/>
+  </class>
+  <class name="Product" table="TProduct">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Name"/>
+  </class>
+  <class name="Tag" table="TTag">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Name"/>
+    <set name="Aliases" inverse="true"><key column="TagId"/><one-to-many class="TagAlias"/></set>
+  </class>
+  <class name="TagAlias" table="TTagAlias">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Text"/>
+    <many-to-one name="Tag" column="TagId"/>
+  </class>
+  <class name="Order" table="TOrder">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Code"/>
+    <property name="OrderDate"/>
+    <property name="TenantId"/>
+    <many-to-one name="Customer" column="CustomerId"/>
+    <set name="Lines" inverse="true" cascade="all-delete-orphan"><key column="OrderId"/><one-to-many class="OrderLine"/></set>
+    <bag name="Notes" inverse="true" cascade="all-delete-orphan"><key column="OrderId"/><one-to-many class="OrderNote"/></bag>
+    <set name="Tags" table="TOrderTag"><key column="OrderId"/><many-to-many class="Tag" column="TagId"/></set>
+    <list name="Steps" cascade="all-delete-orphan"><key column="OrderId"/><index column="Pos"/><one-to-many class="Step"/></list>
+    <bag name="Shipments" inverse="true" cascade="all-delete-orphan"><key column="OrderId"/><one-to-many class="Shipment"/></bag>
+    <bag name="Labels" table="TOrderLabel"><key column="OrderId"/><element column="Label" type="String"/></bag>
+    <idbag name="Watchers" table="TOrderWatcher">
+      <collection-id column="Id" type="Int32"><generator class="increment"/></collection-id>
+      <key column="OrderId"/><many-to-many class="Tag" column="TagId"/>
+    </idbag>
+    <map name="Attributes" table="TOrderAttribute">
+      <key column="OrderId"/><index column="AttrKey" type="String"/><element column="AttrValue" type="String"/>
+    </map>
+    <filter name="tenant" condition="TenantId = :tid"/>
+  </class>
+  <class name="OrderLine" table="TOrderLine">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Qty"/>
+    <property name="TenantId"/>
+    <many-to-one name="Order" column="OrderId"/>
+    <many-to-one name="Product" column="ProductId"/>
+    <set name="Components" inverse="true" cascade="all-delete-orphan"><key column="LineId"/><one-to-many class="Component"/></set>
+    <bag name="Discounts" inverse="true" cascade="all-delete-orphan"><key column="LineId"/><one-to-many class="Discount"/></bag>
+    <filter name="tenant" condition="TenantId = :tid"/>
+  </class>
+  <class name="Component" table="TComponent">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Code"/>
+    <many-to-one name="Line" column="LineId"/>
+    <bag name="Parts" inverse="true"><key column="ComponentId"/><one-to-many class="Part"/></bag>
+  </class>
+  <class name="Part" table="TPart">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Code"/>
+    <many-to-one name="Component" column="ComponentId"/>
+  </class>
+  <class name="Discount" table="TDiscount">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Pct"/>
+    <many-to-one name="Line" column="LineId"/>
+  </class>
+  <class name="OrderNote" table="TNote">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Text"/>
+    <many-to-one name="Order" column="OrderId"/>
+  </class>
+  <class name="Step" table="TStep">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Name"/>
+  </class>
+  <class name="Shipment" table="TShipment">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Code"/>
+    <many-to-one name="Order" column="OrderId"/>
+    <set name="Packages" inverse="true" cascade="all-delete-orphan"><key column="ShipmentId"/><one-to-many class="Package"/></set>
+  </class>
+  <class name="Package" table="TPackage">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Code"/>
+    <many-to-one name="Shipment" column="ShipmentId"/>
+  </class>
+  <class name="Pair" table="TPair">
+    <composite-id><key-property name="A"/><key-property name="B"/></composite-id>
+    <property name="Name"/>
+    <bag name="Items" inverse="true"><key><column name="PairA"/><column name="PairB"/></key><one-to-many class="PairItem"/></bag>
+  </class>
+  <class name="PairItem" table="TPairItem">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="PairA"/>
+    <property name="PairB"/>
+  </class>
+  <filter-def name="tenant"><filter-param name="tid" type="Int32"/></filter-def>
+</hibernate-mapping>

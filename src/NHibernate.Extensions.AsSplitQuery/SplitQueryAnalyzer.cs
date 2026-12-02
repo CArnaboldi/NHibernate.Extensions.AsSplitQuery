@@ -1,0 +1,126 @@
+using System.Linq.Expressions;
+using NHibernate.Linq;
+
+namespace NHibernate.Extensions.AsSplitQuery;
+
+/// <summary>
+/// Reads the caller's query against an allow-list of operators, builds the tree of fetched properties and the root
+/// query, and refuses every shape a split query cannot reproduce before any SQL runs.
+/// </summary>
+internal static class SplitQueryAnalyzer
+{
+    private static readonly HashSet<string> _rootOperators = new()
+    {
+        nameof(Queryable.Where), nameof(Queryable.OrderBy), nameof(Queryable.OrderByDescending), nameof(Queryable.ThenBy),
+        nameof(Queryable.ThenByDescending), nameof(Queryable.Skip), nameof(Queryable.Take), nameof(Queryable.Distinct),
+    };
+
+    public static SplitQueryShape Analyze(IQueryable query)
+    {
+        var calls = _callsInSourceOrder(query.Expression, out var source);
+        _ensureStatefulSession(query.Provider);
+
+        var topLevel = new List<FetchNode>();
+        FetchNode? chain = null;
+        foreach (var call in calls)
+            chain = _readCall(call, topLevel, chain);
+
+        return new SplitQueryShape(_rootExpression(source, calls), query.Provider, source, _collections(topLevel));
+    }
+
+    private static List<MethodCallExpression> _callsInSourceOrder(Expression expression, out ConstantExpression source)
+    {
+        var calls = new List<MethodCallExpression>();
+        while (expression is MethodCallExpression call)
+        {
+            calls.Add(call);
+            expression = call.Arguments[0];
+        }
+        calls.Reverse();
+
+        if (expression is not ConstantExpression { Value: IQueryable { Provider: INhQueryProvider } } constant)
+            throw new NotSupportedException("AsSplitQuery() requires a query created by ISession.Query<T>().");
+        source = constant;
+        return calls;
+    }
+
+    private static void _ensureStatefulSession(IQueryProvider provider)
+    {
+        // The collection queries fill the roots' collections only because every query of a session returns the
+        // same instances: that takes the identity map of a stateful session.
+        if (provider is DefaultQueryProvider { Session: IStatelessSession })
+            throw new NotSupportedException("AsSplitQuery() requires a stateful ISession: a stateless session does not share entity instances between queries.");
+    }
+
+    /// <summary>Validates one operator; a fetch extends the tree and returns the node its chain has reached.</summary>
+    private static FetchNode? _readCall(MethodCallExpression call, List<FetchNode> topLevel, FetchNode? chain)
+    {
+        var method = call.Method;
+        if (method.DeclaringType == typeof(EagerFetchingExtensionMethods))
+            return _readFetch(call, topLevel, chain);
+        if (method.DeclaringType == typeof(Queryable) && _rootOperators.Contains(method.Name))
+            return chain;
+        throw new NotSupportedException(
+            $"AsSplitQuery() does not support the '{method.Name}' operator. Before AsSplitQuery() use only Where, OrderBy, OrderByDescending, ThenBy, ThenByDescending, Skip, Take, Distinct, Fetch, FetchMany, ThenFetch and ThenFetchMany.");
+    }
+
+    private static FetchNode _readFetch(MethodCallExpression call, List<FetchNode> topLevel, FetchNode? chain)
+    {
+        var selector = (LambdaExpression)((UnaryExpression)call.Arguments[1]).Operand;
+        if (selector.Body is not MemberExpression member || member.Expression != selector.Parameters[0])
+            throw new NotSupportedException(
+                $"AsSplitQuery() requires fetch selectors that access a mapped property directly, such as o => o.Lines; found '{selector}'.");
+
+        var siblings = _startsChain(call) ? topLevel : chain!.Children;
+        var existing = siblings.Find(n => n.Member == member.Member);
+        if (existing != null) return existing;
+
+        var node = new FetchNode(selector, member.Member, _isCollectionFetch(call), call.Method.GetGenericArguments()[^1],
+            _startsChain(call) ? null : chain);
+        siblings.Add(node);
+        return node;
+    }
+
+    /// <summary>
+    /// The caller's expression without the fetch chains that reach a collection: a chain is cut at its first
+    /// collection, the reference-only prefix before it stays in the root query.
+    /// </summary>
+    private static Expression _rootExpression(ConstantExpression source, List<MethodCallExpression> calls)
+    {
+        Expression current = source;
+        var chainReachedCollection = false;
+        foreach (var call in calls)
+        {
+            if (call.Method.DeclaringType == typeof(EagerFetchingExtensionMethods))
+            {
+                if (_startsChain(call)) chainReachedCollection = false;
+                chainReachedCollection |= _isCollectionFetch(call);
+                if (chainReachedCollection) continue;
+            }
+            current = call.Update(null, call.Arguments.Skip(1).Prepend(current));
+        }
+        return current;
+    }
+
+    private static List<FetchNode> _collections(List<FetchNode> topLevel)
+    {
+        var collections = new List<FetchNode>();
+        _addCollections(topLevel, collections);
+        return collections;
+    }
+
+    private static void _addCollections(List<FetchNode> nodes, List<FetchNode> collections)
+    {
+        foreach (var node in nodes)
+        {
+            if (node.IsCollection) collections.Add(node);
+            _addCollections(node.Children, collections);
+        }
+    }
+
+    private static bool _startsChain(MethodCallExpression call)
+        => call.Method.Name is nameof(EagerFetchingExtensionMethods.Fetch) or nameof(EagerFetchingExtensionMethods.FetchMany);
+
+    private static bool _isCollectionFetch(MethodCallExpression call)
+        => call.Method.Name is nameof(EagerFetchingExtensionMethods.FetchMany) or nameof(EagerFetchingExtensionMethods.ThenFetchMany);
+}

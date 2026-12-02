@@ -107,7 +107,6 @@ internal static class SplitQueryExecutor
 Messaggi (copia esatta):
 
 - operatore: `AsSplitQuery() does not support the '{name}' operator. Before AsSplitQuery() use only Where, OrderBy, OrderByDescending, ThenBy, ThenByDescending, Skip, Take, Distinct, Fetch, FetchMany, ThenFetch and ThenFetchMany.`
-- opzioni obsolete: `AsSplitQuery() does not support '{name}'; set query options with WithOptions(...) instead.`
 - sorgente: `AsSplitQuery() requires a query created by ISession.Query<T>().`
 - sessione stateless: `AsSplitQuery() requires a stateful ISession: a stateless session does not share entity instances between queries.`
 - selettore: `AsSplitQuery() requires fetch selectors that access a mapped property directly, such as o => o.Lines; found '{selector}'.`
@@ -145,8 +144,8 @@ composita → `Items` bag; filtro `tenant` su `Order` e `OrderLine`).
 
 **Test** `RefusedShapeTests` (teoria, una riga per forma; l'eccezione esce da `AsSplitQuery()`, contatore a 0):
 `Select`, `SelectMany`, `GroupBy`, `Join`, `GroupJoin`, `OfType`, `Cast`, `Concat`, `Union`, `Reverse`,
-`DefaultIfEmpty`, `WithLock` → messaggio operatore; `Cacheable`, `CacheMode`, `CacheRegion`, `Timeout` → messaggio
-opzioni; `new List<Order>().AsQueryable()` → messaggio sorgente; query da `IStatelessSession` → messaggio stateless;
+`DefaultIfEmpty`, `WithLock` → messaggio operatore (`Cacheable`, `CacheMode`, `CacheRegion`, `Timeout` tolti in
+esecuzione: NHibernate 5 li traduce in `WithOptions`, disegno §4); `new List<Order>().AsQueryable()` → messaggio sorgente; query da `IStatelessSession` → messaggio stateless;
 `FetchMany(o => o.Lines.Where(l => l.Qty > 1))` → messaggio selettore.
 **Test** `RootQueryTests`: `RootsKeepTheOrderAndPageOfThePlainQuery` (Where + OrderByDescending + ThenBy + Skip 10
 Take 20, `Fetch(o => o.Customer)`: radici = query semplice, `Customer` inizializzato, 1 viaggio);

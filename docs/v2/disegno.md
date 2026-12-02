@@ -116,7 +116,8 @@ Analisi della catena di chiamate dalla radice `NhQueryable<T>` fino ad `AsSplitQ
 | Chiave composita della radice | ammessa (`Contains` di entità, caso R) |
 | `WithOptions(...)` (timeout, sola lettura, cache, commento, flush mode) | ammessa: le opzioni stanno sul provider, che la libreria riusa per ogni query (caso J, sola lettura verificata anche sui rami) |
 | `Select`, `SelectMany`, `GroupBy`, `Join`, `GroupJoin`, `OfType`, `Cast`, `Concat`, `Union`, `Reverse`, `DefaultIfEmpty`, … | **rifiutata** con `NotSupportedException` che nomina l'operatore |
-| `Cacheable()`, `CacheMode()`, `CacheRegion()`, `Timeout()` (obsoleti in NHibernate 5) | **rifiutati** con messaggio che indica `WithOptions` |
+| `Cacheable()`, `CacheMode()`, `CacheRegion()`, `Timeout()` (obsoleti in NHibernate 5) | ammessi: NHibernate 5 li realizza con `WithOptions` e non compaiono nell'espressione (visto in fase 2: il test del rifiuto non poteva diventare verde) |
+| Query da `IStatelessSession` | **rifiutata**: senza mappa d'identità le collezioni caricate dagli archi non arrivano alle radici (aggiunta in fase 2) |
 | `WithLock(...)` | **rifiutato** in 2.0 (il lock andrebbe deciso per ogni query dei rami) |
 | Catena che non parte da un `NhQueryable` (query su una collezione filtrata, LINQ to Objects) | **rifiutata** |
 | Collezione non-set sotto il primo livello con un provider LINQ che non è `DefaultQueryProvider` | **rifiutata** (D3) |

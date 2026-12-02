@@ -8,13 +8,13 @@ namespace NHibernate.Extensions.AsSplitQuery;
 /// <typeparam name="T">The root entity type.</typeparam>
 public sealed class SplitQuery<T>
 {
-    private readonly IQueryable<T> _query;
+    private readonly SplitQueryShape _shape;
 
     internal SplitQuery(IQueryable<T> query)
     {
-        _query = query;
+        _shape = SplitQueryAnalyzer.Analyze(query);
     }
 
     /// <summary>Executes the query and returns the roots, in query order, with their fetched collections loaded.</summary>
-    public List<T> ToList() => new();
+    public List<T> ToList() => _shape.Provider.CreateQuery<T>(_shape.RootExpression).ToList();
 }

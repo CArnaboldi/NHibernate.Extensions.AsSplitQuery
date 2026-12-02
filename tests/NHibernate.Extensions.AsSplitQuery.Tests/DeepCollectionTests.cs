@@ -80,17 +80,19 @@ public class DeepCollectionTests(TestDatabase database)
     }
 
     [Fact]
-    public void OwnerQueryNeedsTheDefaultProvider()
+    public void OtherLinqProviderIsRefused()
     {
+        // The collection queries are futures and their owners need a query source on the session: both come from
+        // NHibernate's default provider, also for a collection of the roots.
         using var session = database.OpenSession();
         var plain = session.Query<Order>();
         var custom = new NhQueryable<Order>(new ForwardingQueryProvider(plain.Provider), plain.Expression);
         var before = database.StatementCount;
 
-        var refuse = () => custom.FetchMany(o => o.Lines).ThenFetchMany(l => l.Discounts).AsSplitQuery();
+        var refuse = () => custom.FetchMany(o => o.Lines).AsSplitQuery();
 
         refuse.Should().Throw<NotSupportedException>().WithMessage(
-            $"AsSplitQuery() loads 'OrderLine.Discounts' by querying its owners as entities, which requires NHibernate's default LINQ provider; this query uses '{typeof(ForwardingQueryProvider).FullName}'.");
+            $"AsSplitQuery() requires NHibernate's default LINQ provider; this query uses '{typeof(ForwardingQueryProvider).FullName}'.");
         (database.StatementCount - before).Should().Be(0);
     }
 

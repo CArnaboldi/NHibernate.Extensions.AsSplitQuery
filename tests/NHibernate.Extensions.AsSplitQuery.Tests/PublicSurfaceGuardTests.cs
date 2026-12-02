@@ -4,14 +4,16 @@ namespace NHibernate.Extensions.AsSplitQuery.Tests;
 
 /// <summary>
 /// The library uses only NHibernate's public API: no implementation namespaces, no reflection on members by name.
-/// A source scan, because a violation compiles and passes every other test until NHibernate changes.
+/// A source scan, because a violation compiles and passes every other test until NHibernate changes. It catches the
+/// usual spellings, not every way around them: the review of a change still has to look.
 /// </summary>
 public class PublicSurfaceGuardTests
 {
     private static readonly string[] _forbidden =
     {
         "NHibernate.Impl", "NHibernate.Persister", "NHibernate.Engine", "NHibernate.Collection", "BindingFlags",
-        "GetField(", "GetProperty(", "GetMethod(", "GetMember(",
+        "GetField(", "GetProperty(", "GetMethod(", "GetMember(", "GetFields(", "GetProperties(", "GetMethods(",
+        "GetMembers(", "GetRuntime", "InvokeMember", "Type.GetType(", "dynamic ",
     };
 
     [Fact]

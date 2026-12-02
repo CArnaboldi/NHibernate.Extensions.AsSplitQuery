@@ -18,7 +18,7 @@ internal static class SplitQueryEdgeBuilder
         {
             // The query starts from the owners themselves, distinct by construction and the only source the fetch
             // can attach to, and keeps the path as a subquery filter.
-            var ownerSource = QueryableMethods.QuerySource(collection.OwnerType, (DefaultQueryProvider)shape.Provider);
+            var ownerSource = QueryableMethods.QuerySource(collection.OwnerType, shape.Provider);
             owners = QueryableMethods.WhereInSubquery(ownerSource, owners, collection.OwnerType);
         }
         return shape.Provider.CreateQuery(_fetchWithReferences(owners, collection));

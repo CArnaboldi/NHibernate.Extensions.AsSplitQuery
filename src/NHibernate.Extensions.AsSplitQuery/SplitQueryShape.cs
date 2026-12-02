@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using NHibernate.Linq;
 
 namespace NHibernate.Extensions.AsSplitQuery;
 
@@ -8,7 +9,7 @@ namespace NHibernate.Extensions.AsSplitQuery;
 /// </summary>
 internal sealed class SplitQueryShape
 {
-    public SplitQueryShape(Expression rootExpression, IQueryProvider provider, ConstantExpression source, IReadOnlyList<FetchNode> collections,
+    public SplitQueryShape(Expression rootExpression, DefaultQueryProvider provider, ConstantExpression source, IReadOnlyList<FetchNode> collections,
         bool callerTakes)
     {
         RootExpression = rootExpression;
@@ -27,7 +28,7 @@ internal sealed class SplitQueryShape
     /// <summary>The caller's query without the fetch chains that contain a collection.</summary>
     public Expression RootExpression { get; }
 
-    public IQueryProvider Provider { get; }
+    public DefaultQueryProvider Provider { get; }
 
     public ConstantExpression Source { get; }
 

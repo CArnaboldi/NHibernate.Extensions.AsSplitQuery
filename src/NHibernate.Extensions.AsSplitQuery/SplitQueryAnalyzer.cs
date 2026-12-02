@@ -18,7 +18,8 @@ internal static class SplitQueryAnalyzer
     public static SplitQueryShape Analyze(IQueryable query)
     {
         var calls = _callsInSourceOrder(query.Expression, out var source);
-        _ensureStatefulSession(query.Provider);
+        var provider = _defaultProvider(query.Provider);
+        _ensureStatefulSession(provider);
 
         var topLevel = new List<FetchNode>();
         FetchNode? chain = null;
@@ -26,25 +27,19 @@ internal static class SplitQueryAnalyzer
             chain = _readCall(call, topLevel, chain);
 
         var collections = _collections(topLevel);
-        _ensureOwnerQueriesArePossible(collections, query.Provider);
-        return new SplitQueryShape(_rootExpression(source, calls), query.Provider, source, collections, _takes(calls));
+        return new SplitQueryShape(_rootExpression(source, calls), provider, source, collections, _takes(calls));
     }
 
     private static bool _takes(List<MethodCallExpression> calls)
         => calls.Any(c => c.Method.DeclaringType == typeof(Queryable) && c.Method.Name == nameof(Queryable.Take));
 
     /// <summary>
-    /// A query on the owners of a collection needs a query source of their type, which only NHibernate's default
-    /// provider can give (through the session it carries).
+    /// The collection queries run as futures, and a query on the owners of a collection needs a query source of
+    /// their type on the session: both take NHibernate's default provider (or a subclass of it).
     /// </summary>
-    private static void _ensureOwnerQueriesArePossible(List<FetchNode> collections, IQueryProvider provider)
-    {
-        if (provider is DefaultQueryProvider) return;
-        var collection = collections.Find(c => c.RequiresOwnerQuery);
-        if (collection == null) return;
-        throw new NotSupportedException(
-            $"AsSplitQuery() loads '{collection.OwnerType.Name}.{collection.Member.Name}' by querying its owners as entities, which requires NHibernate's default LINQ provider; this query uses '{provider.GetType().FullName}'.");
-    }
+    private static DefaultQueryProvider _defaultProvider(IQueryProvider provider)
+        => provider as DefaultQueryProvider ?? throw new NotSupportedException(
+            $"AsSplitQuery() requires NHibernate's default LINQ provider; this query uses '{provider.GetType().FullName}'.");
 
     private static List<MethodCallExpression> _callsInSourceOrder(Expression expression, out ConstantExpression source)
     {
@@ -67,11 +62,11 @@ internal static class SplitQueryAnalyzer
         return calls;
     }
 
-    private static void _ensureStatefulSession(IQueryProvider provider)
+    private static void _ensureStatefulSession(DefaultQueryProvider provider)
     {
         // The collection queries fill the roots' collections only because every query of a session returns the
         // same instances: that takes the identity map of a stateful session.
-        if (provider is DefaultQueryProvider { Session: IStatelessSession })
+        if (provider.Session is IStatelessSession)
             throw new NotSupportedException("AsSplitQuery() requires a stateful ISession: a stateless session does not share entity instances between queries.");
     }
 

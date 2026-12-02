@@ -1,15 +1,14 @@
 ---
 id: TASK-4
 title: 'AsSplitQuery 2.0: riscrittura con sole API pubbliche di NHibernate'
-status: Brainstorming
+status: In Progress
 assignee: []
 created_date: '2026-12-02 04:27'
+updated_date: '2026-12-02 04:41'
 labels: []
 dependencies: []
 references:
-  - docs/v2/brief.md
-  - docs/v2/disegno.md
-  - docs/decisioni-utente.md
+  - docs/v2/piano.md
 ---
 
 ## Description

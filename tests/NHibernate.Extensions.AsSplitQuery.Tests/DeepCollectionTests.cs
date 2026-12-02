@@ -59,6 +59,27 @@ public class DeepCollectionTests(TestDatabase database)
     }
 
     [Fact]
+    public void SelfReferencingSetsAtEveryLevel()
+    {
+        // Every level of the tree is the root type again: a fetch along the path would attach to the roots.
+        GraphOracle.AssertSplitMatchesLazyLoad(database,
+            s => s.Query<Category>().Where(c => c.Parent == null).OrderBy(c => c.Id),
+            s => s.Query<Category>().FetchMany(c => c.Children).ThenFetchMany(c => c.Children).ThenFetchMany(c => c.Children)
+                .Where(c => c.Parent == null).OrderBy(c => c.Id).AsSplitQuery().ToList(),
+            "Children.Children.Children");
+    }
+
+    [Fact]
+    public void SetDeclaredOnABaseClassSharedWithTheRoots()
+    {
+        GraphOracle.AssertSplitMatchesLazyLoad(database,
+            s => s.Query<Binder>().OrderBy(b => b.Id),
+            s => s.Query<Binder>().FetchMany(b => b.Attachments).FetchMany(b => b.Sheets).ThenFetchMany(h => h.Attachments)
+                .OrderBy(b => b.Id).AsSplitQuery().ToList(),
+            "Attachments", "Sheets.Attachments");
+    }
+
+    [Fact]
     public void OwnerQueryNeedsTheDefaultProvider()
     {
         using var session = database.OpenSession();

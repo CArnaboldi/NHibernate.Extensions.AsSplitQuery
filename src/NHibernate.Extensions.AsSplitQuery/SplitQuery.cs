@@ -37,16 +37,23 @@ public sealed class SplitQuery<T>
     }
 
     /// <summary>The first root with its collections; throws <see cref="InvalidOperationException"/> when there is none.</summary>
-    public T First() => _withCollections(_pick(_rootQuery().Take(1).ToList(), single: false, orDefault: false))!;
+    /// <remarks>
+    /// The single-result methods read at most two roots, unless the query has a <c>Take</c> of its own: then they
+    /// read the roots that <c>Take</c> allows and pick in memory.
+    /// </remarks>
+    public T First() => _withCollections(_pick(_candidates(1).ToList(), single: false, orDefault: false))!;
 
     /// <summary>The first root with its collections, or <c>default</c> when there is none.</summary>
-    public T? FirstOrDefault() => _withCollections(_pick(_rootQuery().Take(1).ToList(), single: false, orDefault: true));
+    /// <remarks><inheritdoc cref="First" path="/remarks"/></remarks>
+    public T? FirstOrDefault() => _withCollections(_pick(_candidates(1).ToList(), single: false, orDefault: true));
 
     /// <summary>The only root with its collections; throws <see cref="InvalidOperationException"/> when there is none or more than one.</summary>
-    public T Single() => _withCollections(_pick(_rootQuery().Take(2).ToList(), single: true, orDefault: false))!;
+    /// <remarks><inheritdoc cref="First" path="/remarks"/></remarks>
+    public T Single() => _withCollections(_pick(_candidates(2).ToList(), single: true, orDefault: false))!;
 
     /// <summary>The only root with its collections, or <c>default</c> when there is none; throws when there is more than one.</summary>
-    public T? SingleOrDefault() => _withCollections(_pick(_rootQuery().Take(2).ToList(), single: true, orDefault: true));
+    /// <remarks><inheritdoc cref="First" path="/remarks"/></remarks>
+    public T? SingleOrDefault() => _withCollections(_pick(_candidates(2).ToList(), single: true, orDefault: true));
 
     /// <inheritdoc cref="First"/>
     public async Task<T> FirstAsync(CancellationToken cancellationToken = default)
@@ -72,9 +79,15 @@ public sealed class SplitQuery<T>
 
     private IQueryable<T> _rootQuery() => _shape.Provider.CreateQuery<T>(_shape.RootExpression);
 
+    /// <summary>
+    /// The roots a single-result method looks at: the first <paramref name="count"/>, or all those of the caller's
+    /// own <c>Take</c>, which a further <c>Take</c> would replace instead of narrowing.
+    /// </summary>
+    private IQueryable<T> _candidates(int count) => _shape.CallerTakes ? _rootQuery() : _rootQuery().Take(count);
+
     private async Task<T?> _pickAsync(int take, bool single, bool orDefault, CancellationToken cancellationToken)
     {
-        var roots = await _rootQuery().Take(take).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var roots = await _candidates(take).ToListAsync(cancellationToken).ConfigureAwait(false);
         var root = _pick(roots, single, orDefault);
         if (root != null)
             await SplitQueryExecutor.LoadCollectionsAsync(_shape, new object[] { root }, cancellationToken).ConfigureAwait(false);

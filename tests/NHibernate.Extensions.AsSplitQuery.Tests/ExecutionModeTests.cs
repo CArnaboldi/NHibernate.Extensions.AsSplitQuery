@@ -39,6 +39,16 @@ public class ExecutionModeTests(TestDatabase database)
             "Lines");
     }
 
+    [Fact]
+    public void SingleKeepsTheTakeOfTheCaller()
+    {
+        // The latest order: NHibernate keeps only the last Take of a query, so the caller's Take(1) must stay the last.
+        GraphOracle.AssertSplitMatchesLazyLoad(database,
+            s => s.Query<Order>().OrderByDescending(o => o.Id).Take(1),
+            s => new[] { s.Query<Order>().FetchMany(o => o.Lines).OrderByDescending(o => o.Id).Take(1).AsSplitQuery().Single() },
+            "Lines");
+    }
+
     public static TheoryData<string> SingleResultMethods => new() { "First", "FirstOrDefault", "Single", "SingleOrDefault" };
 
     [Theory]

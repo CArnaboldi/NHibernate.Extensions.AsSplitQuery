@@ -5,6 +5,7 @@
     <id name="Id"><generator class="assigned"/></id>
     <property name="Name"/>
     <bag name="Contacts" inverse="true"><key column="CustomerId"/><one-to-many class="Contact"/></bag>
+    <set name="Interests" table="TCustomerTag"><key column="CustomerId"/><many-to-many class="Tag" column="TagId"/></set>
   </class>
   <class name="Contact" table="TContact">
     <id name="Id"><generator class="assigned"/></id>
@@ -14,6 +15,7 @@
   <class name="Product" table="TProduct">
     <id name="Id"><generator class="assigned"/></id>
     <property name="Name"/>
+    <set name="Tags" table="TProductTag"><key column="ProductId"/><many-to-many class="Tag" column="TagId"/></set>
   </class>
   <class name="Tag" table="TTag">
     <id name="Id"><generator class="assigned"/></id>
@@ -101,6 +103,34 @@
     <id name="Id"><generator class="assigned"/></id>
     <property name="PairA"/>
     <property name="PairB"/>
+  </class>
+  <class name="PairHolder" table="TPairHolder">
+    <id name="Id"><generator class="assigned"/></id>
+    <many-to-one name="Pair"><column name="PairA"/><column name="PairB"/></many-to-one>
+  </class>
+  <class name="Category" table="TCategory">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Name"/>
+    <many-to-one name="Parent" column="ParentId"/>
+    <set name="Children" inverse="true"><key column="ParentId"/><one-to-many class="Category"/></set>
+    <bag name="ChildrenBag" inverse="true"><key column="ParentId"/><one-to-many class="Category"/></bag>
+  </class>
+  <class name="Document" table="TDocument" abstract="true">
+    <id name="Id"><generator class="assigned"/></id>
+    <discriminator column="Kind" type="String"/>
+    <property name="Title"/>
+    <set name="Attachments" inverse="true"><key column="DocumentId"/><one-to-many class="Attachment"/></set>
+    <subclass name="Binder" discriminator-value="B">
+      <bag name="Sheets" inverse="true"><key column="BinderId"/><one-to-many class="Sheet"/></bag>
+    </subclass>
+    <subclass name="Sheet" discriminator-value="S">
+      <many-to-one name="Binder" column="BinderId"/>
+    </subclass>
+  </class>
+  <class name="Attachment" table="TAttachment">
+    <id name="Id"><generator class="assigned"/></id>
+    <property name="Name"/>
+    <many-to-one name="Document" column="DocumentId"/>
   </class>
   <filter-def name="tenant"><filter-param name="tid" type="Int32"/></filter-def>
 </hibernate-mapping>

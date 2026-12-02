@@ -14,8 +14,7 @@ internal static class QueryableMethods
     private static readonly MethodInfo _where = _definition(() => Queryable.Where<object>(null!, (Expression<Func<object, bool>>)null!));
     private static readonly MethodInfo _select = _definition(() => Queryable.Select<object, object>(null!, (Expression<Func<object, object>>)null!));
     private static readonly MethodInfo _selectMany = _definition(() => Queryable.SelectMany<object, object>(null!, (Expression<Func<object, IEnumerable<object>>>)null!));
-    private static readonly MethodInfo _queryableContains = _definition(() => Queryable.Contains<object>(null!, null!));
-    private static readonly MethodInfo _enumerableContains = _definition(() => Enumerable.Contains<object>(null!, null!));
+    private static readonly MethodInfo _any = _definition(() => Queryable.Any<object>(null!, (Expression<Func<object, bool>>)null!));    private static readonly MethodInfo _enumerableContains = _definition(() => Enumerable.Contains<object>(null!, null!));
     private static readonly MethodInfo _fetchMany = _definition(() => EagerFetchingExtensionMethods.FetchMany<object, object>(null!, null!));
     private static readonly MethodInfo _thenFetch = _definition(() => EagerFetchingExtensionMethods.ThenFetch<object, object, object>(null!, null!));
     private static readonly MethodInfo _querySource = _definition(() => _newQuerySource<object>(null!));
@@ -31,12 +30,18 @@ internal static class QueryableMethods
         return Where(source, Expression.Lambda(contains, x));
     }
 
-    /// <summary><c>source.Where(x => subquery.Contains(x))</c>: the subquery stays in SQL.</summary>
+    /// <summary>
+    /// <c>source.Where(x => subquery.Any(y => y == x))</c>: the subquery stays in SQL. An EXISTS on entity equality,
+    /// which NHibernate compares column by column, works for composite keys too; an IN on a column tuple is refused
+    /// by SQL Server.
+    /// </summary>
     public static Expression WhereInSubquery(Expression source, Expression subquery, System.Type elementType)
     {
         var x = Expression.Parameter(elementType, "x");
-        var contains = Expression.Call(_queryableContains.MakeGenericMethod(elementType), subquery, x);
-        return Where(source, Expression.Lambda(contains, x));
+        var y = Expression.Parameter(elementType, "y");
+        var sameEntity = Expression.Lambda(Expression.Equal(y, x), y);
+        var any = Expression.Call(_any.MakeGenericMethod(elementType), subquery, Expression.Quote(sameEntity));
+        return Where(source, Expression.Lambda(any, x));
     }
 
     public static Expression Where(Expression source, LambdaExpression predicate)
@@ -86,7 +91,7 @@ internal static class QueryableMethods
         // The results are not needed: reading them is what loads the entities and collections into the session.
         public void Load() => _future.GetEnumerable().ToList();
 
-        public async Task LoadAsync(CancellationToken cancellationToken) => (await _future.GetEnumerableAsync(cancellationToken)).ToList();
+        public async Task LoadAsync(CancellationToken cancellationToken) => (await _future.GetEnumerableAsync(cancellationToken).ConfigureAwait(false)).ToList();
     }
 }
 

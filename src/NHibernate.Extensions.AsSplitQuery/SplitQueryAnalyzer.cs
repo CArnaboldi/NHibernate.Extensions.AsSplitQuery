@@ -27,8 +27,11 @@ internal static class SplitQueryAnalyzer
 
         var collections = _collections(topLevel);
         _ensureOwnerQueriesArePossible(collections, query.Provider);
-        return new SplitQueryShape(_rootExpression(source, calls), query.Provider, source, collections);
+        return new SplitQueryShape(_rootExpression(source, calls), query.Provider, source, collections, _takes(calls));
     }
+
+    private static bool _takes(List<MethodCallExpression> calls)
+        => calls.Any(c => c.Method.DeclaringType == typeof(Queryable) && c.Method.Name == nameof(Queryable.Take));
 
     /// <summary>
     /// A query on the owners of a collection needs a query source of their type, which only NHibernate's default
@@ -55,6 +58,11 @@ internal static class SplitQueryAnalyzer
 
         if (expression is not ConstantExpression { Value: IQueryable { Provider: INhQueryProvider } } constant)
             throw new NotSupportedException("AsSplitQuery() requires a query created by ISession.Query<T>().");
+        // NHibernate runs every query built on a collection's provider as a filter of that collection, the queries
+        // on the owners below the roots included.
+        if (((IQueryable)constant.Value).Provider is DefaultQueryProvider { Collection: not null })
+            throw new NotSupportedException(
+                "AsSplitQuery() does not support a query on a collection; query its elements from the session instead, such as session.Query<TElement>().Where(...).");
         source = constant;
         return calls;
     }
@@ -71,7 +79,7 @@ internal static class SplitQueryAnalyzer
     private static FetchNode? _readCall(MethodCallExpression call, List<FetchNode> topLevel, FetchNode? chain)
     {
         var method = call.Method;
-        if (method.DeclaringType == typeof(EagerFetchingExtensionMethods))
+        if (_isFetch(call))
             return _readFetch(call, topLevel, chain);
         if (method.DeclaringType == typeof(Queryable) && _rootOperators.Contains(method.Name))
             return chain;
@@ -85,6 +93,10 @@ internal static class SplitQueryAnalyzer
         if (selector.Body is not MemberExpression member || member.Expression != selector.Parameters[0])
             throw new NotSupportedException(
                 $"AsSplitQuery() requires fetch selectors that access a mapped property directly, such as o => o.Lines; found '{selector}'.");
+        // NHibernate would join such a collection into the root query, where paging cuts it.
+        if (!_isCollectionFetch(call) && _isCollectionType(selector.ReturnType))
+            throw new NotSupportedException(
+                $"AsSplitQuery() fetches collections only with FetchMany or ThenFetchMany; '{member.Member.DeclaringType!.Name}.{member.Member.Name}' is a collection fetched with Fetch or ThenFetch.");
 
         var siblings = _startsChain(call) ? topLevel : chain!.Children;
         var existing = siblings.Find(n => n.Member == member.Member);
@@ -106,7 +118,7 @@ internal static class SplitQueryAnalyzer
         var chainReachedCollection = false;
         foreach (var call in calls)
         {
-            if (call.Method.DeclaringType == typeof(EagerFetchingExtensionMethods))
+            if (_isFetch(call))
             {
                 if (_startsChain(call)) chainReachedCollection = false;
                 chainReachedCollection |= _isCollectionFetch(call);
@@ -132,6 +144,15 @@ internal static class SplitQueryAnalyzer
             _addCollections(node.Children, collections);
         }
     }
+
+    // FetchLazyProperties belongs to the same class but fetches no association: it is refused as any other operator.
+    private static bool _isFetch(MethodCallExpression call)
+        => call.Method.DeclaringType == typeof(EagerFetchingExtensionMethods)
+           && call.Method.Name != nameof(EagerFetchingExtensionMethods.FetchLazyProperties);
+
+    // Strings and binary values are enumerable but map to columns.
+    private static bool _isCollectionType(System.Type type)
+        => type != typeof(string) && type != typeof(byte[]) && typeof(System.Collections.IEnumerable).IsAssignableFrom(type);
 
     private static bool _startsChain(MethodCallExpression call)
         => call.Method.Name is nameof(EagerFetchingExtensionMethods.Fetch) or nameof(EagerFetchingExtensionMethods.FetchMany);

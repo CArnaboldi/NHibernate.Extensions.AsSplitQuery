@@ -1,13 +1,15 @@
 namespace NHibernate.Extensions.AsSplitQuery.Tests.Infrastructure;
 
 // Test model: every collection kind the library must load (set, bag, list, many-to-many, idbag, element bag, map),
-// three levels deep, owners shared between roots, a composite key and a class filter.
+// three levels deep, owners shared between roots, a composite key and a class filter; a self-referencing tree, a
+// hierarchy whose collection is declared on the base class, and a composite-key owner below the roots.
 
 public class Customer
 {
     public virtual int Id { get; set; }
     public virtual string Name { get; set; } = "";
     public virtual IList<Contact> Contacts { get; set; } = new List<Contact>();
+    public virtual ISet<Tag> Interests { get; set; } = new HashSet<Tag>();
 }
 
 public class Contact
@@ -21,6 +23,7 @@ public class Product
 {
     public virtual int Id { get; set; }
     public virtual string Name { get; set; } = "";
+    public virtual ISet<Tag> Tags { get; set; } = new HashSet<Tag>();
 }
 
 public class Tag
@@ -132,4 +135,46 @@ public class PairItem
     public virtual int Id { get; set; }
     public virtual int PairA { get; set; }
     public virtual int PairB { get; set; }
+}
+
+/// <summary>Reaches a composite-key owner through a reference.</summary>
+public class PairHolder
+{
+    public virtual int Id { get; set; }
+    public virtual Pair? Pair { get; set; }
+}
+
+/// <summary>A tree: both the set and the bag of children point back to the same entity type.</summary>
+public class Category
+{
+    public virtual int Id { get; set; }
+    public virtual string Name { get; set; } = "";
+    public virtual Category? Parent { get; set; }
+    public virtual ISet<Category> Children { get; set; } = new HashSet<Category>();
+    public virtual IList<Category> ChildrenBag { get; set; } = new List<Category>();
+}
+
+/// <summary>Base of a hierarchy mapped to one table; its collection is declared here, for every subclass.</summary>
+public abstract class Document
+{
+    public virtual int Id { get; set; }
+    public virtual string Title { get; set; } = "";
+    public virtual ISet<Attachment> Attachments { get; set; } = new HashSet<Attachment>();
+}
+
+public class Binder : Document
+{
+    public virtual IList<Sheet> Sheets { get; set; } = new List<Sheet>();
+}
+
+public class Sheet : Document
+{
+    public virtual Binder? Binder { get; set; }
+}
+
+public class Attachment
+{
+    public virtual int Id { get; set; }
+    public virtual string Name { get; set; } = "";
+    public virtual Document? Document { get; set; }
 }

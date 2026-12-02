@@ -16,8 +16,8 @@ internal static class SplitQueryEdgeBuilder
         var owners = _ownersPath(roots, collection);
         if (collection.RequiresOwnerQuery)
         {
-            // The path can reach the same owner more than once: the query starts from the owners themselves,
-            // distinct by construction, and keeps the path as a subquery filter.
+            // The query starts from the owners themselves, distinct by construction and the only source the fetch
+            // can attach to, and keeps the path as a subquery filter.
             var ownerSource = QueryableMethods.QuerySource(collection.OwnerType, (DefaultQueryProvider)shape.Provider);
             owners = QueryableMethods.WhereInSubquery(ownerSource, owners, collection.OwnerType);
         }

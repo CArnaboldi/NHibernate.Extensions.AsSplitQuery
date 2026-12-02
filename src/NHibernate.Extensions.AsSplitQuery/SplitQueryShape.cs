@@ -8,13 +8,21 @@ namespace NHibernate.Extensions.AsSplitQuery;
 /// </summary>
 internal sealed class SplitQueryShape
 {
-    public SplitQueryShape(Expression rootExpression, IQueryProvider provider, ConstantExpression source, IReadOnlyList<FetchNode> collections)
+    public SplitQueryShape(Expression rootExpression, IQueryProvider provider, ConstantExpression source, IReadOnlyList<FetchNode> collections,
+        bool callerTakes)
     {
         RootExpression = rootExpression;
         Provider = provider;
         Source = source;
         Collections = collections;
+        CallerTakes = callerTakes;
     }
+
+    /// <summary>
+    /// True when the caller's query has a <c>Take</c> of its own. NHibernate keeps only the last <c>Take</c> of a
+    /// query, so no other may be added after it.
+    /// </summary>
+    public bool CallerTakes { get; }
 
     /// <summary>The caller's query without the fetch chains that contain a collection.</summary>
     public Expression RootExpression { get; }

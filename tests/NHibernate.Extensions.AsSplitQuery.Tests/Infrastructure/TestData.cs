@@ -12,6 +12,8 @@ public static class TestData
     public const int Orders = 1600;
     public const int Customers = 50;
     public const int Pairs = 10;
+    public const int Categories = 60;
+    public const int Binders = 20;
     public static readonly DateTime BaseDate = new(2026, 1, 1);
 
     /// <summary>Orders whose lines alternate between their own tenant and tenant 2.</summary>
@@ -41,11 +43,27 @@ public static class TestData
             add("TTag(Id,Name)", $"({t},'T{t}')");
             for (var k = random.Next(0, 4); k > 0; k--) add("TTagAlias(Id,Text,TagId)", $"({++aliasId},'a{aliasId}',{t})");
         }
+        // The entities added after the first model draw from a generator of their own: the orders stay as they were.
+        var extra = new Random(7);
+        for (var c = 1; c <= Customers; c++)
+            foreach (var t in Enumerable.Range(1, 20).OrderBy(_ => extra.Next()).Take(extra.Next(0, 4)))
+                add("TCustomerTag(CustomerId,TagId)", $"({c},{t})");
+        for (var p = 1; p <= 100; p++)
+            foreach (var t in Enumerable.Range(1, 20).OrderBy(_ => extra.Next()).Take(extra.Next(0, 3)))
+                add("TProductTag(ProductId,TagId)", $"({p},{t})");
         for (var i = 1; i <= Pairs; i++)
         {
             add("TPair(A,B,Name)", $"({i},{i * 10},'PR{i}')");
             for (var k = 1; k <= 3; k++) add("TPairItem(Id,PairA,PairB)", $"({i * 100 + k},{i},{i * 10})");
         }
+        // Every pair is held by three holders; every seventh holder holds none.
+        for (var h = 1; h <= 3 * Pairs; h++)
+        {
+            var pair = 1 + h % Pairs;
+            add("TPairHolder(Id,PairA,PairB)", h % 7 == 0 ? $"({h},NULL,NULL)" : $"({h},{pair},{pair * 10})");
+        }
+        _seedCategories(add);
+        _seedDocuments(add, extra);
 
         int lineId = 0, componentId = 0, partId = 0, discountId = 0, noteId = 0, stepId = 0, shipmentId = 0,
             packageId = 0, watcherId = 0;
@@ -96,5 +114,34 @@ public static class TestData
             command.ExecuteNonQuery();
         }
         transaction.Commit();
+    }
+
+    // A tree four levels deep: categories 1-6 are the tops, every other one hangs under Id / 3.
+    private static void _seedCategories(Action<string, string> add)
+    {
+        for (var c = 1; c <= Categories; c++)
+            add("TCategory(Id,Name,ParentId)", $"({c},'Y{c}',{(c <= 6 ? "NULL" : (c / 3).ToString())})");
+    }
+
+    // Binders 1-20, then their sheets; attachments on binders and sheets alike.
+    private static void _seedDocuments(Action<string, string> add, Random random)
+    {
+        var documentId = Binders;
+        var attachmentId = 0;
+        void attach(int document)
+        {
+            for (var a = random.Next(0, 4); a > 0; a--) add("TAttachment(Id,Name,DocumentId)", $"({++attachmentId},'A{attachmentId}',{document})");
+        }
+
+        for (var b = 1; b <= Binders; b++)
+        {
+            add("TDocument(Id,Kind,Title,BinderId)", $"({b},'B','D{b}',NULL)");
+            attach(b);
+            for (var s = random.Next(0, 5); s > 0; s--)
+            {
+                add("TDocument(Id,Kind,Title,BinderId)", $"({++documentId},'S','D{documentId}',{b})");
+                attach(documentId);
+            }
+        }
     }
 }

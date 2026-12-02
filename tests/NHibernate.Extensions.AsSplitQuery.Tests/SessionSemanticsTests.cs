@@ -89,9 +89,28 @@ public class SessionSemanticsTests(TestDatabase database)
         // The first 150 orders include orders of tenant 2 (hidden) and orders whose lines alternate tenants.
         GraphOracle.AssertSplitMatchesLazyLoad(database,
             s => s.Query<Order>().OrderBy(o => o.Id).Take(150),
-            s => s.Query<Order>().FetchMany(o => o.Lines).ThenFetchMany(l => l.Components).OrderBy(o => o.Id).Take(150)
+            s => s.Query<Order>().FetchMany(o => o.Lines).FetchMany(o => o.Notes).OrderBy(o => o.Id).Take(150)
                 .AsSplitQuery().ToList(),
-            tenant: 1, "Lines.Components");
+            tenant: 1, "Lines", "Notes");
+    }
+
+    [Fact]
+    public void OwnerHiddenByItsClassFilterLeavesItsCollectionsToLazyLoading()
+    {
+        // A collection is not filtered by its elements' class filter, so the lines of tenant 2 are in the graph of
+        // an order of tenant 1; a query on the lines, which loads their components, does not return them.
+        using var splitSession = database.OpenSession(tenant: 1);
+        var orders = splitSession.Query<Order>().FetchMany(o => o.Lines).ThenFetchMany(l => l.Components)
+            .OrderBy(o => o.Id).Take(150).AsSplitQuery().ToList();
+
+        var lines = orders.SelectMany(o => o.Lines).ToList();
+        var lazyLines = lines.Where(l => !NHibernateUtil.IsInitialized(l.Components)).Select(l => l.Id);
+        lazyLines.Should().NotBeEmpty().And.BeEquivalentTo(lines.Where(l => l.TenantId != 1).Select(l => l.Id));
+
+        using var lazySession = database.OpenSession(tenant: 1);
+        var expected = lazySession.Query<Order>().OrderBy(o => o.Id).Take(150).ToList();
+        GraphOracle.Signatures(splitSession, orders, strict: false, "Lines.Components")
+            .Should().Equal(GraphOracle.Signatures(lazySession, expected, strict: false, "Lines.Components"));
     }
 
     [Fact]

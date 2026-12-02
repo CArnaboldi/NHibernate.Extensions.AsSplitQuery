@@ -45,6 +45,17 @@ public class RefusedShapeTests(TestDatabase database)
     }
 
     [Fact]
+    public void QueryOnACollectionIsRefused()
+    {
+        // NHibernate runs every query built on a collection's provider as a filter of that collection.
+        using var session = database.OpenSession();
+        var order = session.Get<Order>(3)!;
+
+        _assertRefusedBeforeAnySql(() => order.Lines.AsQueryable().FetchMany(l => l.Discounts).AsSplitQuery(),
+            "AsSplitQuery() does not support a query on a collection; query its elements from the session instead, such as session.Query<TElement>().Where(...).");
+    }
+
+    [Fact]
     public void StatelessSessionIsRefused()
     {
         using var session = database.Factory.OpenStatelessSession();
@@ -60,6 +71,32 @@ public class RefusedShapeTests(TestDatabase database)
 
         _assertRefusedBeforeAnySql(() => session.Query<Order>().FetchMany(o => o.Lines.Where(l => l.Qty > 1)).AsSplitQuery(),
             "AsSplitQuery() requires fetch selectors that access a mapped property directly, such as o => o.Lines; found '*'.");
+    }
+
+    public static TheoryData<string, Func<ISession, IQueryable<Order>>> CollectionsFetchedAsReferences => new()
+    {
+        { "Order.Lines", s => s.Query<Order>().Fetch(o => o.Lines) },
+        { "Shipment.Packages", s => s.Query<Order>().FetchMany(o => o.Shipments).ThenFetch(h => h.Packages) },
+    };
+
+    [Theory]
+    [MemberData(nameof(CollectionsFetchedAsReferences))]
+    public void CollectionFetchedAsAReferenceIsRefused(string property, Func<ISession, IQueryable<Order>> build)
+    {
+        // NHibernate joins such a collection into the root query, where paging would cut it.
+        using var session = database.OpenSession();
+
+        _assertRefusedBeforeAnySql(() => build(session).OrderBy(o => o.Id).Take(50).AsSplitQuery(),
+            $"AsSplitQuery() fetches collections only with FetchMany or ThenFetchMany; '{property}' is a collection fetched with Fetch or ThenFetch.");
+    }
+
+    [Fact]
+    public void FetchLazyPropertiesIsRefused()
+    {
+        using var session = database.OpenSession();
+
+        _assertRefusedBeforeAnySql(() => session.Query<Order>().FetchLazyProperties().FetchMany(o => o.Lines).AsSplitQuery(),
+            "AsSplitQuery() does not support the 'FetchLazyProperties' operator. Before AsSplitQuery() use only Where, OrderBy, OrderByDescending, ThenBy, ThenByDescending, Skip, Take, Distinct, Fetch, FetchMany, ThenFetch and ThenFetchMany.");
     }
 
     private void _assertRefusedBeforeAnySql(System.Action refuse, string expectedMessage)

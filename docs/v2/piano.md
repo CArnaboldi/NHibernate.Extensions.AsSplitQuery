@@ -170,7 +170,7 @@ Take 20, `Fetch(o => o.Customer)`: radici = query semplice, `Customer` inizializ
 - [ ] `QueryableMethods`, `SplitQueryEdgeBuilder.Build` per nodi con `Parent == null`: `sorgente.Where(r => lotto.Contains(r)).FetchMany(C)` + `ThenFetch` per ogni catena di reference sotto C.
 - [ ] `SplitQueryExecutor.LoadCollections`: un lotto, futures di tutti gli archi, enumerati tutti; verdi; commit.
 
-### Task 4: archi profondi (1,7 h) — poi TAPPA
+### Task 4: archi profondi (1,7 h)
 
 **Test** `DeepCollectionTests`: `NestedSetThenBag` (`Lines.Components.Parts`), `BagInTheMiddleOfAChain`
 (`Shipments.Packages`, caso B), `BagUnderASharedOwner` (`Fetch(Customer).ThenFetchMany(Contacts)`, clienti condivisi
@@ -181,7 +181,7 @@ e ordini senza cliente, caso G8), `SiblingBranchesUnderOneCollection` (`Lines.Co
 - [ ] Rossi; poi cammino `Select`/`SelectMany` con i lambda dell'utente; forma «proprietario come entità» per
       `RequiresOwnerQuery` (`QueryableMethods.NewNhQueryable(ownerType, session)` sul provider dell'utente,
       `Where(x => cammino.Contains(x)).FetchMany(C)`); rifiuto D3 nell'analizzatore.
-- [ ] Verdi; commit; **TAPPA** al direttore con viaggi e byte del caso `BagUnderASharedOwner` su SQL Server.
+- [ ] Verdi; commit; misurare viaggi e byte del caso `BagUnderASharedOwner` su SQL Server.
 
 ### Task 5: lotti e modi di esecuzione (1,5 h)
 
@@ -217,7 +217,7 @@ con test, e riga nel disegno §4.
       migrazione 1.x → 2.0; `dotnet pack -c Release` senza avvisi nuovi.
 - [ ] Misure finali con la sonda rifatta sulla libreria (SQL Server): pagina da 50 con tutti gli archi, `ToFuture`
       con conteggio, 1.500 radici: viaggi, righe, byte.
-- [ ] `docs/v2/handoff.md`, diario, task-4 → Review; commit e push; **FINITO**.
+- [ ] `docs/v2/handoff.md`, diario, task-4 → Review; commit e push.
 
 ## Test 1.x: dove finiscono
 

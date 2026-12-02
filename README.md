@@ -13,8 +13,10 @@ its own, so sibling collections never multiply each other's rows and paging coun
 - **Only NHibernate's public API.** NHibernate itself populates every collection, with its own `FetchMany`; the
   library never touches the session's internals.
 - **Correct by construction.** No child or grandchild lost, no duplicate added to a bag, no N+1 — checked against
-  NHibernate's own lazy loading for every supported shape.
-- **Two round trips for a page**, whatever the number of collections; futures, query options and async included.
+  NHibernate's own lazy loading for the shapes listed under [Testing](#testing). The exception, owners hidden by a
+  class filter, is described under [Behaviour Notes](#behaviour-notes).
+- **Two round trips for a page** that fits in one lot (see [How It Works](#how-it-works)), whatever the number of
+  collections; futures, query options and async included.
 - **Loud on what it cannot do.** Unsupported query shapes throw a `NotSupportedException` before any SQL runs.
 
 ## Installation
@@ -47,7 +49,7 @@ methods:
 | Method | Result |
 |---|---|
 | `ToList()`, `ToListAsync()` | the roots, in query order, with their fetched graph loaded |
-| `First()`, `FirstOrDefault()`, `Single()`, `SingleOrDefault()` and their `…Async` variants | same semantics as LINQ; the graph of the returned root is loaded |
+| `First()`, `FirstOrDefault()`, `Single()`, `SingleOrDefault()` and their `…Async` variants | same semantics as LINQ; the graph of the returned root is loaded. They read at most two roots, or, when the query has a `Take` of its own, the roots that `Take` allows |
 | `ToFuture()` | a `SplitFuture<T>`: the roots join the session's batch of futures, the collections load on the first read |
 
 An operator written after `AsSplitQuery()` does not compile, instead of silently running in memory. Counts, `Any`
@@ -73,11 +75,14 @@ library runs.
    own selectors to the collection's owners, and fetches the collection with NHibernate's `FetchMany`, together
    with the references fetched under it.
 4. The collection queries are sent as futures in one round trip, per lot of roots. A lot holds at most 1,000 roots
-   and 2,000 parameters across its queries, inside every database's limits.
+   and 2,000 ÷ (number of fetched collections) roots: a page of 200 roots with 11 collections takes three round
+   trips for its collections. On a database whose NHibernate driver cannot batch queries, each collection query is
+   a round trip of its own.
 
-A bag or list below the roots may have owners shared by several roots (two orders of the same customer); fetching
-it along the path from the roots would add each element once per path. Such a collection is loaded by querying its
-owners as entities, which are distinct by construction.
+A collection below the roots is loaded by querying its owners as entities (`Query<TOwner>()`), with the path from
+the roots as a subquery filter, never by a fetch written after the path. Owners may be shared by several roots (two
+orders of the same customer), and such a fetch would add each element of a bag once per path; in a tree or a class
+hierarchy NHibernate would attach it to the wrong step of the path and drop it.
 
 ## Round Trips and Rows
 
@@ -104,18 +109,21 @@ trips (one per collection and batch).
 must access a mapped property directly (`o => o.Lines`).
 
 **Collections**: sets, bags, lists, idbags, many-to-many, element collections and maps, one-to-many uni- or
-bidirectional, at any depth; roots with composite keys. Each collection is loaded by NHibernate's own fetch, which
+bidirectional, at any depth, through references and collections, in trees and class hierarchies; roots and owners
+with composite keys. A collection is fetched with `FetchMany` or `ThenFetchMany`. Each collection is loaded by NHibernate's own fetch, which
 applies the mapping's settings (list indexes, `order-by`, `where`) as it does for any fetch.
 
 **Refused** with a `NotSupportedException` naming the problem, before any SQL runs:
 
 | Shape | Why |
 |---|---|
-| `Select`, `SelectMany`, `GroupBy`, `Join`, `GroupJoin`, `OfType`, `Cast`, `Concat`, `Union`, `Reverse`, `DefaultIfEmpty`, `WithLock`, any other operator | the roots would no longer be the entities whose collections are fetched |
+| `Select`, `SelectMany`, `GroupBy`, `Join`, `GroupJoin`, `OfType`, `Cast`, `Concat`, `Union`, `Reverse`, `DefaultIfEmpty`, `WithLock`, `FetchLazyProperties`, any other operator | the roots would no longer be the entities whose collections are fetched |
 | A query not created by `ISession.Query<T>()` | there is no NHibernate session to load into |
+| A query on a collection (`order.Lines.AsQueryable()`) | NHibernate runs every query built on it as a filter of that collection; write `session.Query<OrderLine>().Where(l => l.Order == order)` instead |
 | A query of an `IStatelessSession` | without an identity map, the collection queries cannot reach the roots |
-| A fetch selector that is not a property access | NHibernate cannot fetch it either |
-| A bag or list below the roots, with a LINQ provider other than NHibernate's default | querying its owners needs a query source on the session, which only the default provider carries |
+| A LINQ provider other than NHibernate's default (or a subclass of it) | the collection queries are futures and need a query source on the session, which only the default provider carries |
+| A collection fetched with `Fetch` or `ThenFetch` | NHibernate would join it into the root query, where paging cuts it |
+| A fetch selector that is not a direct property access (`o => o.Lines.Where(…)`, a path through a component) | the library builds its queries from direct property accesses only |
 
 ## Behaviour Notes
 
@@ -123,13 +131,20 @@ applies the mapping's settings (list indexes, `order-by`, `where`) as it does fo
   (`.ThenBy(o => o.Id)`), as with any paged query.
 - **Collections already loaded** in the session are left untouched, unsaved changes included. A flush right after
   a split query writes nothing.
-- **Class filters** (`session.EnableFilter`) apply as with NHibernate alone. One difference: for a bag or list below
-  the roots, an owner hidden by its own class filter does not get the collection eagerly; it loads lazily, with the
-  right contents, when accessed.
-- **Composite keys** take one parameter per key column: with very large pages of composite-key roots, the
-  2,000-parameter budget of a lot can be exceeded on SQL Server; page smaller.
+- **Class filters** (`session.EnableFilter`) apply as with NHibernate alone, with one difference for collections
+  below the roots. NHibernate does not filter a reference or a collection by the class filter of the entity it
+  points to, so an owner hidden by its own class filter can still be in the graph: an order of a soft-deleted
+  customer, a line of another tenant under a shared order. The query on the owners does not return it, so its
+  collections are not loaded eagerly: they load lazily, with the right contents, one query per such owner, when
+  accessed. With a soft-delete filter on the owners of a deep collection this is the normal case, not an anomaly.
+- **Composite keys** take one parameter per key column in the lot of roots: a lot sends roots × collections ×
+  key columns parameters, and SQL Server refuses more than 2,100 in one round trip. The lot size counts roots only,
+  so with composite-key roots page at most 2,000 ÷ (collections × key columns) roots.
+- **Other parameters** count against the same SQL Server limit: a session filter with a list parameter, or futures
+  of your own pending in the session, add theirs to the round trip of the collection queries.
 - **Second-level query cache**: with `SetCacheable(true)` NHibernate caches the identifiers of a query, not the
-  collections it fetched, as for any fetch query.
+  collections it fetched, as for any fetch query. When a query is answered from the cache, NHibernate loads its
+  entities and their collections one by one, so the no-N+1 guarantee does not hold for that execution.
 - **Maps**: a fetch below a map's elements cannot be expressed with `ThenFetch`.
 
 ## Compatibility
@@ -157,9 +172,13 @@ dotnet test -p:NHibernateVersion=5.5.2         # oldest supported NHibernate
 ASSPLIT_TEST_SQLSERVER="Server=localhost;Database=master;Integrated Security=true;TrustServerCertificate=true" dotnet test
 ```
 
-Every supported shape is compared with the same graph loaded by NHibernate's lazy loading in a fresh session, bag
-duplicates included, and walking the graph must issue no further SQL. With SQL Server the suite creates a database
-named `probe_assplit_t…` and drops it at the end.
+Each tested shape is compared with the same graph loaded by NHibernate's lazy loading in a fresh session, bag
+duplicates included, and walking the graph must issue no further SQL. The shapes: every collection kind at the first
+level and under a shared reference; collections two and three levels deep; bags in the middle of a chain and under
+shared owners; sets under references and under many-to-many; a reference between two collections; two reference
+chains under one collection; the same collection reached by two paths; self-referencing trees (sets and bags); a
+class hierarchy with a collection on the base class; composite-key roots and owners; class filters; large pages
+split into lots. With SQL Server the suite creates a database named `probe_assplit_t…` and drops it at the end.
 
 ## License
 

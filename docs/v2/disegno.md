@@ -25,8 +25,8 @@ una corsa su `localhost`: servono a confrontare le vie, non come tempi assoluti.
    silenzio** in due casi misurati: una bag in mezzo alla catena (elementi duplicati, caso B) e una bag sotto un
    proprietario condiviso fra radici, per esempio `Fetch(o => o.Customer).ThenFetchMany(c => c.Contacts)` (contatti
    duplicati, caso G8 — lo fa anche NHibernate da solo). La query per collezione raggiunge il proprietario dalla
-   radice e, per le collezioni non-set sotto il primo livello, lo interroga come entità a sé: corretta in tutti i casi
-   (G9).
+   radice e, per ogni collezione sotto il primo livello, lo interroga come entità a sé: corretta in tutti i casi
+   (G9, e la revisione del §14 per i set e le mappe).
 4. **Radici come entità, non come id.** Le query dei rami si filtrano con `radici.Contains(x)` sulle entità appena
    caricate: niente metadati per il nome della chiave, niente riordino in memoria (l'ordine è quello SQL della query
    dell'utente), e le **chiavi composite funzionano** (caso R) invece di essere rifiutate.
@@ -35,8 +35,8 @@ una corsa su `localhost`: servono a confrontare le vie, non come tempi assoluti.
    in memoria senza che il compilatore lo dica. È un cambio incompatibile con la 1.x, da qui la 2.0.
 6. **Un solo punto oltre il LINQ puro** (decisione D3): per interrogare un proprietario come entità serve una sorgente
    `NhQueryable<TOwner>`, che si costruisce con la sessione letta da `DefaultQueryProvider.Session` (classe e
-   proprietà pubbliche). Serve solo per le collezioni non-set sotto il primo livello; con un provider LINQ diverso
-   quella forma è rifiutata con un'eccezione esplicita.
+   proprietà pubbliche). Serve per ogni collezione sotto il primo livello; un provider LINQ diverso è rifiutato in
+   analisi, per ogni query, con un'eccezione esplicita.
 7. **Stima fase 2**: ~7 h d'orologio senza test, ~10,5 h con i test (dettaglio in §10).
 
 ## 1. Decisioni dell'utente coperte
@@ -108,19 +108,21 @@ Analisi della catena di chiamate dalla radice `NhQueryable<T>` fino ad `AsSplitQ
 | Forma | Esito |
 |---|---|
 | `Where`, `OrderBy(Descending)`, `ThenBy(Descending)`, `Skip`, `Take`, `Distinct`, in qualsiasi ordine | ammessa: resta nella query radice così com'è, la traduce NHibernate |
-| `Fetch`, `FetchMany`, `ThenFetch`, `ThenFetchMany` liberi, anche ripetuti, in qualsiasi punto della catena | ammessi; il selettore deve essere un accesso diretto a una proprietà (come chiede NHibernate) |
+| `Fetch`, `FetchMany`, `ThenFetch`, `ThenFetchMany` liberi, anche ripetuti, in qualsiasi punto della catena | ammessi; il selettore deve essere un accesso diretto a una proprietà (NHibernate segue anche i cammini attraverso i componenti: la libreria no) |
+| Collezione con `Fetch`/`ThenFetch` invece di `FetchMany`/`ThenFetchMany` | **rifiutata**: NHibernate la metterebbe in join nella query radice, dove il paging la taglia |
+| `FetchLazyProperties()` | **rifiutato** come operatore fuori lista |
 | Catene solo di reference dalla radice (`Fetch(o => o.Customer).ThenFetch(c => c.Region)`) | restano nella query radice (una reference non moltiplica le righe) |
 | Reference sotto una collezione (`FetchMany(o => o.Lines).ThenFetch(l => l.Product)`) | vanno nella query di quella collezione: niente N+1 (A7) |
-| Set, bag, list, many-to-many, a qualsiasi profondità | ammesse e provate in sonda (fino a tre livelli); caricate dal fetch di NHibernate |
-| Idbag, collezioni di elementi e di componenti, mappe | ammesse dal disegno, **non ancora provate**: entrano nei casi della fase 2 (per le mappe il `ThenFetch` sotto la mappa NHibernate non lo esprime: R7) |
-| Chiave composita della radice | ammessa (`Contains` di entità, caso R) |
+| Set, bag, list, idbag, many-to-many, collezioni di elementi, mappe, a qualsiasi profondità, anche in alberi e gerarchie di classi | ammesse e provate con l'oracolo (§14); caricate dal fetch di NHibernate (sotto una mappa il `ThenFetch` NHibernate non lo esprime: R7) |
+| Chiave composita della radice o di un proprietario sotto il primo livello | ammessa (`Contains` di entità sulle radici, caso R; `Any` con uguaglianza di entità sui proprietari, §14) |
 | `WithOptions(...)` (timeout, sola lettura, cache, commento, flush mode) | ammessa: le opzioni stanno sul provider, che la libreria riusa per ogni query (caso J, sola lettura verificata anche sui rami) |
 | `Select`, `SelectMany`, `GroupBy`, `Join`, `GroupJoin`, `OfType`, `Cast`, `Concat`, `Union`, `Reverse`, `DefaultIfEmpty`, … | **rifiutata** con `NotSupportedException` che nomina l'operatore |
 | `Cacheable()`, `CacheMode()`, `CacheRegion()`, `Timeout()` (obsoleti in NHibernate 5) | ammessi: NHibernate 5 li realizza con `WithOptions` e non compaiono nell'espressione (visto in fase 2: il test del rifiuto non poteva diventare verde) |
 | Query da `IStatelessSession` | **rifiutata**: senza mappa d'identità le collezioni caricate dagli archi non arrivano alle radici (aggiunta in fase 2) |
 | `WithLock(...)` | **rifiutato** in 2.0 (il lock andrebbe deciso per ogni query dei rami) |
-| Catena che non parte da un `NhQueryable` (query su una collezione filtrata, LINQ to Objects) | **rifiutata** |
-| Collezione non-set sotto il primo livello con un provider LINQ che non è `DefaultQueryProvider` | **rifiutata** (D3) |
+| Catena che non parte da un `NhQueryable` (LINQ to Objects) | **rifiutata** |
+| Query su una collezione persistente (`order.Lines.AsQueryable()`, provider con `Collection` non nullo) | **rifiutata**: ogni query costruita su quel provider gira come filtro della collezione (misurato: bag sotto le linee con ogni elemento ripetuto una volta per linea) |
+| Provider LINQ che non è `DefaultQueryProvider` (o una sua sottoclasse) | **rifiutata** per ogni query (D3): gli archi sono futures e i proprietari si interrogano con la sessione del provider |
 
 Tutti i rifiuti avvengono in `AsSplitQuery()`, prima di qualsiasi istruzione SQL.
 
@@ -138,15 +140,19 @@ Tutti i rifiuti avvengono in `AsSplitQuery()`, prima di qualsiasi istruzione SQL
    - base: `sorgente.Where(r => lotto.Contains(r))`, dove `lotto` sono le radici del lotto corrente;
    - cammino fino al proprietario di C: `Select(lambda)` per ogni reference, `SelectMany(lambda)` per ogni
      collezione, riusando i lambda dell'utente;
-   - se C sta al primo livello, o il suo tipo CLR è `ISet<>`/`IDictionary<,>`, la query è `cammino.FetchMany(C)`;
-   - altrimenti (bag o lista sotto un altro livello, dove il proprietario può comparire più volte):
-     `Query<TProprietario>.Where(x => cammino.Contains(x)).FetchMany(C)` — proprietari distinti per costruzione;
+   - se C sta al primo livello, la query è `radici.FetchMany(C)`;
+   - altrimenti, di qualsiasi tipo sia C: `Query<TProprietario>.Where(x => cammino.Any(y => y == x)).FetchMany(C)` —
+     proprietari distinti per costruzione, e unica sorgente a cui il fetch può agganciarsi (§14); `Any` con
+     uguaglianza di entità diventa un `EXISTS` che NHibernate confronta colonna per colonna, quindi vale anche per
+     le chiavi composite;
    - in coda, le catene di sole reference sotto C: `.FetchMany(C).ThenFetch(r1)`, `.FetchMany(C).ThenFetch(r2)…`.
 4. **Batch.** Le query degli archi di un lotto si registrano come futures e partono in un solo viaggio; i loro
    risultati si scartano (servono gli effetti: entità e collezioni inizializzate nella sessione). Lotto =
    `min(1000, floor(2000 / numero di archi))` radici: al più 1.000 valori per lista `IN` (limite di Oracle) e 2.000
    parametri per comando (SQL Server ne accetta 2.100, misurato: 2.500 → errore, anche quando i parametri sono
-   divisi fra due query dello stesso batch, caso M).
+   divisi fra due query dello stesso batch, caso M). Il conto vale per radici a chiave semplice: con chiavi
+   composite i parametri sono radici × archi × colonne della chiave, e si sommano quelli dei filtri di sessione e
+   delle futures dell'utente in attesa (README, «Behaviour Notes»).
 5. **Risultato**: la lista delle radici del passo 2. `ToFuture`: il passo 2 è un future registrato subito, i passi
    3-4 partono alla prima lettura. Async: gli stessi passi con `ToListAsync` / `GetEnumerableAsync`.
 
@@ -186,12 +192,18 @@ collezione e non ne attraversa nessun'altra in fetch.
 ## 7. Semantica garantita e superficie di NHibernate usata
 
 - **Contenuto delle collezioni = NHibernate.** Ogni collezione è caricata dal fetch di NHibernate: `where`,
-  `order-by`, filtri di collezione, indici delle liste, many-to-many come nel lazy load. Al primo livello e lungo i
-  cammini di set il filtro di classe si comporta come NHibernate (5/5, casi T1, T2: zero letture lazy).
-- **Eccezione documentata**: nella forma «proprietario come entità» il filtro di classe del proprietario si applica
-  alla query. Un proprietario nascosto dal filtro ma presente nella collezione del padre (dati incoerenti fra
-  tenant) non riceve la collezione in fetch: resta lazy e si carica corretta al primo accesso (T4: contenuto uguale
-  all'oracolo, 60 letture lazy su 20 ordini anomali). Contenuto mai sbagliato; N+1 solo su dati incoerenti.
+  `order-by`, filtri di collezione, indici delle liste, many-to-many come nel lazy load. Al primo livello il filtro
+  di classe si comporta come NHibernate (5/5, casi T1, T2: zero letture lazy).
+- **Eccezione documentata**: sotto il primo livello ogni collezione si carica nella forma «proprietario come
+  entità», e il filtro di classe del proprietario si applica a quella query. NHibernate non filtra un reference né
+  una collezione col filtro di classe dell'entità a cui puntano, quindi un proprietario nascosto dal filtro può
+  essere nel grafo: il cliente cancellato logicamente di un ordine storico, la linea di un altro tenant. Quel
+  proprietario non riceve le sue collezioni in fetch: restano lazy e si caricano corrette al primo accesso, una
+  query per proprietario (test `OwnerHiddenByItsClassFilterLeavesItsCollectionsToLazyLoading`). Contenuto mai
+  sbagliato; con un filtro di cancellazione logica è il caso normale, non un'anomalia. Fino alla revisione del §14
+  valeva solo per bag e liste; ora vale per ogni tipo di collezione.
+- **Cache di secondo livello delle query**: a query servita dalla cache NHibernate ricostruisce entità e
+  collezioni una per una; per quell'esecuzione la promessa «senza N+1» non vale.
 - **Sessione**: collezioni già inizializzate (anche modificate e non salvate) restano intatte (K); dopo il
   caricamento la sessione è pulita e il flush non emette istruzioni (Q); niente stato toccato a mano.
 - **Ordine delle radici**: quello della query dell'utente in SQL. Senza `OrderBy` l'ordine è quello del database,
@@ -199,21 +211,22 @@ collezione e non ne attraversa nessun'altra in fetch.
 
 Superficie usata (tutta pubblica): `System.Linq.Queryable` ed `Expression`; `NHibernate.Linq`:
 `EagerFetchingExtensionMethods` (Fetch*), `LinqExtensionMethods` (`ToFuture`, `ToListAsync`, `FirstAsync`…),
-`IFutureEnumerable<T>`, `IQueryProvider.CreateQuery<T>`; per la sola forma «proprietario come entità»:
-`DefaultQueryProvider.Session` e il costruttore `NhQueryable<T>(ISessionImplementor)`. Nessun `NHibernate.Impl`,
+`IFutureEnumerable<T>`, `IQueryProvider.CreateQuery<T>`; `DefaultQueryProvider` (il tipo, per ogni query;
+`Session` per il controllo della sessione stateless, letta quindi per ogni query, e per la forma «proprietario come
+entità»; `Collection` per rifiutare le query su una collezione) e il costruttore
+`NhQueryable<T>(ISessionImplementor)`. Nessun `NHibernate.Impl`,
 `NHibernate.Persister`, nessuna `PersistenceContext`, nessuna riflessione.
 
 **Il punto più vicino agli interni, e perché lo si accetta (D3, deciso il 2026-12-02).** `DefaultQueryProvider.Session`
 è l'unico contatto che non è LINQ pubblico: richiede che il provider della query sia il `DefaultQueryProvider` di
 NHibernate (o una sua sottoclasse) e restituisce un `ISessionImplementor`, interfaccia SPI. Lo si accetta perché:
 tipo e proprietà sono pubblici e stabili da NHibernate 3; la sessione non si usa, si passa soltanto al costruttore
-pubblico `NhQueryable<T>(ISessionImplementor)`, la stessa via che percorre `session.Query<T>()`; serve solo per le
-bag/liste sotto il primo livello, quindi le query che non hanno quella forma non lo toccano; l'alternativa senza
-sessione (`DISTINCT`, §6) dà risultati sbagliati in silenzio, quella con un parametro esplicito complica l'API per
-tutti. Se il provider della query non è un `DefaultQueryProvider`, `AsSplitQuery()` solleva una
-`NotSupportedException` che nomina la collezione e dice che la forma «proprietario come entità» richiede il provider
-LINQ predefinito di NHibernate. Una guardia di codice (un test, se scelti,
-oppure un controllo nel build) cerca nel sorgente gli spazi dei nomi vietati.
+pubblico `NhQueryable<T>(ISessionImplementor)`, la stessa via che percorre `session.Query<T>()`, e se ne controlla
+solo il tipo (sessione stateless); l'alternativa senza sessione (`DISTINCT`, §6) dà risultati sbagliati in
+silenzio, quella con un parametro esplicito complica l'API per tutti. Se il provider della query non è un
+`DefaultQueryProvider`, `AsSplitQuery()` solleva una `NotSupportedException` che lo nomina. Una guardia
+(`PublicSurfaceGuardTests`) cerca nel sorgente gli spazi dei nomi vietati e le forme usuali di riflessione per nome:
+coglie le scritture ovvie, non ogni aggiramento, e non sostituisce la revisione.
 
 ## 8. Piattaforma
 
@@ -230,11 +243,11 @@ oppure un controllo nel build) cerca nel sorgente gli spazi dei nomi vietati.
 | # | Rischio | Mitigazione |
 |---|---|---|
 | R1 | Una versione futura di NHibernate traduce diversamente `SelectMany` + `FetchMany` o `Contains` di entità | è LINQ pubblico, documentato; la suite con oracolo lo vedrebbe; due versioni NHibernate in prova |
-| R2 | `DefaultQueryProvider.Session` cambia o il provider è personalizzato | usata solo per le non-set sotto il primo livello; rifiuto esplicito altrimenti (D3) |
+| R2 | `DefaultQueryProvider.Session` cambia o il provider è personalizzato | rifiuto esplicito in analisi per ogni provider che non sia `DefaultQueryProvider` (D3) |
 | R3 | Volumi grandi senza paging: 1 + N lotti di viaggi | lotti grandi (fino a 1.000 radici); modo filtro in D4 se servirà |
 | R4 | Coerenza fra radici e rami sotto READ COMMITTED (scritture concorrenti fra i due viaggi) | come il lazy load e la 1.x; una radice cancellata nel frattempo resta senza collezione in fetch → lazy |
 | R5 | Opzione `SetCacheable` con fetch: in cache NHibernate salva gli id, non le collezioni | comportamento di NHibernate con qualsiasi fetch; nota nel README |
-| R6 | Proprietario con chiave composita sotto il primo livello, in forma «proprietario come entità» (`Contains` su sottoquery) | da provare in fase 2; se NHibernate lo rifiuta l'errore è esplicito, e lo si documenta |
+| R6 | Proprietario con chiave composita sotto il primo livello, in forma «proprietario come entità» | chiuso (§14): con `Contains` SQL Server rifiutava `(A, B) in (sottoquery)`; con `Any` e uguaglianza di entità passa su SQL Server e SQLite (`CompositeKeyOwnerUnderAReference`) |
 | R7 | Mappe (`IDictionary`) oltre il primo livello | non esprimibili con `ThenFetch`; si documentano come limite |
 
 ## 10. Fase 2: passi e stima
@@ -283,6 +296,10 @@ Effort intero: ~7,5 h senza test; **~11 h con test** (scelti: D1).
 | D3 | Forma «proprietario come entità»: (a) sessione da `DefaultQueryProvider.Session`; (b) parametro esplicito `AsSplitQuery(session)`; (c) rifiutare le bag/liste sotto il primo livello | (a), con eccezione esplicita se il provider non è un `DefaultQueryProvider` (§7) |
 | D4 | Modo filtro per le query senza paging (1 viaggio invece di 1 + lotti) | fuori dalla 2.0; possibile evoluzione (§6, misura O1/O2) |
 | D5 | `backlog/tasks/task-3` (convenzione sui test per CLAUDE.md e documentazione) | resta un task a parte, fuori da questo lavoro |
+| D6 | Set e mappe sotto il primo livello: lungo il cammino o «proprietario come entità» | sempre «proprietario come entità» (§14) |
+| D7 | Query su una collezione persistente | rifiutata |
+| D8 | Proprietario a chiave composita sotto il primo livello | supportato con `Any` e uguaglianza di entità |
+| D9 | Soglia dei parametri con chiavi composite; manopola `maxParametersPerTrip` | solo documentazione in 2.0; la manopola è una proposta per una 2.1 |
 
 ## 13. Assunzioni
 
@@ -292,3 +309,25 @@ Effort intero: ~7,5 h senza test; **~11 h con test** (scelti: D1).
 | H2 | `SelectMany` + `FetchMany` e `Contains` di entità restano tradotti come oggi nelle 5.x | verificato 5.5.2 e 5.7.1 |
 | H3 | Gli utenti mettono `Skip/Take` con un ordinamento deterministico | non verificabile dalla libreria; README |
 | H4 | `NhQueryable<T>(ISessionImplementor)` costruito sulla sessione dell'utente e passato al suo provider mantiene le opzioni | verificato per `SetReadOnly` (U1) |
+
+## 14. Revisione avversaria e correzioni
+
+Una revisione per lettura del ramo ha trovato forme accettate che sbagliavano in silenzio. Ognuna è stata
+riprodotta con un test prima della correzione.
+
+| Punto | Misura | Correzione |
+|---|---|---|
+| Collezione con `Fetch`/`ThenFetch` | accettata, trattata da reference, lasciata in join nella query radice | rifiuto in analisi (`CollectionFetchedAsAReferenceIsRefused`) |
+| Set sotto il primo livello in un albero (`Children.Children`) o dichiarato su una classe base comune a radice e proprietario | nipoti mai caricati, senza errore: NHibernate aggancia il fetch alla prima sorgente di tipo compatibile, la radice, e lo scarta perché non è selezionata | forma «proprietario come entità» per ogni collezione sotto il primo livello (D6) |
+| Mappa sotto un reference condiviso | mai caricata, senza errore (trovata dal test nuovo `EveryCollectionKindUnderASharedReference` mentre si provava una regola mirata ai soli tipi ripetuti nel cammino) | stessa correzione: per questo la regola mirata è stata scartata |
+| `Single()` dopo un `Take(1)` dell'utente | `InvalidOperationException`: NHibernate tiene solo l'ultimo `Take` | con un `Take` dell'utente i metodi a risultato singolo non ne aggiungono un altro |
+| Query su una collezione persistente | gira come filtro della collezione; la bag sotto riceve ogni elemento una volta per elemento della collezione | rifiuto (D7) |
+| Proprietario a chiave composita sotto il primo livello | errore SQL su SQL Server dopo la query radice | `Any` con uguaglianza di entità (D8) |
+| Provider LINQ diverso, fetch di solo primo livello | radice eseguita, poi errore alla registrazione dei futures | rifiuto in analisi per ogni query |
+| `FetchLazyProperties()` | `ArgumentOutOfRangeException` | rifiuto come operatore fuori lista |
+
+Il modello di prova contiene ora un albero (set e bag di figli), una gerarchia a tabella unica con la collezione
+sulla base, un proprietario a chiave composta raggiunto da un reference, set sotto reference e sotto many-to-many,
+ogni tipo di collezione sotto un reference condiviso, la stessa collezione raggiunta da due cammini, due catene di
+reference sotto una collezione. Limiti dell'evidenza: AC3 si misura sul numero di istruzioni, non sulle righe; AC11
+(SQL Server, NHibernate 5.5.2) si prova con esecuzioni manuali della suite, il repository non ha CI.

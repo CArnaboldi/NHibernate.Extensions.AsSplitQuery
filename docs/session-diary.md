@@ -222,3 +222,49 @@ Piano in `docs/v2/piano.md` (T1-T7), task TASK-4 In Progress. Codice della libre
 **Riepilogo fase 2.** Test: 55 aggiunti o adattati (oracolo per ogni forma supportata, uno per forma rifiutata,
 semantica di sessione, guardia); 44 test 1.x tolti (mappatura nel piano). Restano all'utente: revisione, merge su
 `main`, tag, pubblicazione NuGet.
+
+## 2026-12-02 — AsSplitQuery 2.0, giro di correzioni dopo la revisione avversaria
+
+Ramo `v2-public-api`. Ingresso: una revisione per lettura (nessuna esecuzione) con 2 bloccanti, 6 importanti, 9
+minori. Ogni punto qui sotto è misurato con la suite.
+
+- **16:43** Base: 55/55 su SQLite.
+- **16:45-16:50** Modello di prova allargato: `Category` (albero, set e bag di figli), gerarchia `Document` →
+  `Binder`/`Sheet` a tabella unica con `Attachments` sulla base, `PairHolder` → `Pair` (chiave composta sotto un
+  reference), `Customer.Interests` e `Product.Tags` (many-to-many set). Dati nuovi da un generatore a parte
+  (`Random(7)`): gli ordini restano quelli di prima.
+- **Rossi visti prima del codice** (6): `CollectionFetchedAsAReferenceIsRefused` ×2 (nessuna eccezione),
+  `FetchLazyPropertiesIsRefused` (`ArgumentOutOfRangeException`), `SingleKeepsTheTakeOfTheCaller` («more than one
+  element»), `SelfReferencingSetsAtEveryLevel` e `SetDeclaredOnABaseClassSharedWithTheRoots` (nipoti `?` in modo
+  strict: il bloccante B2 confermato a runtime su entrambe le forme).
+- **Correzione di B2, prima prova**: forma «proprietario» per ogni collezione sotto il primo livello → tutto verde
+  tranne `TenantFilterMatchesLazyLoad` (linee di un altro tenant nascoste alla query sulle linee: componenti lazy).
+  **Seconda prova**, regola mirata (proprietario solo per bag/liste e per i set il cui tipo dichiarante compare prima
+  nel cammino): il test nuovo `EveryCollectionKindUnderASharedReference` trova una **mappa sotto un reference
+  scartata in silenzio** (`Attributes[?]` su tutte le righe). Regola mirata scartata: dipende da come NHibernate
+  aggancia un fetch. **Adottata la forma uniforme** (decisione del coordinatore: d'accordo), costo fissato dal test
+  nuovo `OwnerHiddenByItsClassFilterLeavesItsCollectionsToLazyLoading`; `TenantFilterMatchesLazyLoad` adattato al
+  primo livello (`Lines`, `Notes`).
+- **Sabotaggi** per i test nuovi verdi al primo colpo: S1 (set e mappe di nuovo lungo il cammino) → 4 rossi; S2
+  (nessuna query sui proprietari) → 9 rossi; S3 (collezioni sotto il primo livello saltate) + S4 (solo la prima
+  catena di reference) → tutti gli 8 di `PathShapeTests` rossi. Codice ripristinato e verificato.
+- **SQL Server** (`localhost`, sicurezza integrata): `CompositeKeyOwnerUnderAReference` rosso, `(A, B) in
+  (sottoquery)` → «An expression of non-boolean type». Sonda: filtro dei proprietari come
+  `cammino.Any(y => y == x)` → 70/70 su SQL Server e SQLite.
+- **Sonda I2** (file di prova temporaneo): `order.Lines.AsQueryable()...AsSplitQuery()` gira, ma la bag sotto le
+  linee riceve ogni elemento 7 volte (una per linea): risultato sbagliato in silenzio. `DefaultQueryProvider.Collection`
+  è pubblica in 5.5.2 e 5.7.1.
+- **Decisioni del coordinatore** su I2/I3: rifiuto della query su una collezione; supporto delle chiavi composite
+  con `Any`; soglia dei parametri solo documentata; manopola `maxParametersPerTrip` proposta per una 2.1.
+- **16:59** `d5f840b`: B1, B2, I1, I2, I3a, m1, m7 e il modello allargato. 71/71 su SQLite (5.7.1 e 5.5.2) e SQL
+  Server (5.7.1 e 5.5.2). `QueryOnACollectionIsRefused` visto rosso (nessuna eccezione) prima del rifiuto.
+- **17:01** `7e0f35e`: m2, provider LINQ diverso rifiutato in analisi per ogni query (rosso visto: nessuna
+  eccezione con un fetch di solo primo livello); provider tipizzato nella forma, niente più cast negli archi; m4,
+  guardia allargata alle ricerche plurali e a runtime.
+- **17:05** Documenti: README (promesse ridotte a ciò che la suite prova, rifiuti nuovi, filtri di classe con il caso
+  della cancellazione logica, soglia dei parametri, cache), disegno (§4, §5, §7, rischi, decisioni D6-D9, nuovo §14),
+  CHANGELOG 2.0.0, note del pacchetto; m9 tolto dal piano.
+- **Non rimisurato**: la tabella «Round Trips and Rows» del README viene dalla sonda di stamattina, prima della forma
+  uniforme. I viaggi non cambiano per costruzione (stesso batch); le righe dei set sotto il primo livello passano dal
+  join lungo il cammino al join proprietario-collezione, dello stesso ordine di grandezza. Da rimisurare se la
+  tabella deve restare esatta.

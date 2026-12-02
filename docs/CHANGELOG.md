@@ -16,23 +16,29 @@ the library no longer replaces the query provider, writes collection internals o
 - `AsSplitQuery()` comes last, after `Skip`/`Take`, and returns `SplitQuery<T>`, which offers only `ToList`,
   `First`, `FirstOrDefault`, `Single`, `SingleOrDefault`, their async variants and `ToFuture`. Operators after it
   no longer compile; counts and projections run on the plain query.
-- `AsSplitQueryOptions` is removed: lots of roots are sized automatically (at most 1,000 roots and 2,000
-  parameters per round trip).
-- Operators outside the allow-list (`Where`, `OrderBy`, `OrderByDescending`, `ThenBy`, `ThenByDescending`, `Skip`,
-  `Take`, `Distinct`, `Fetch`, `FetchMany`, `ThenFetch`, `ThenFetchMany`), queries not created by
-  `ISession.Query<T>()` and stateless sessions are refused with a `NotSupportedException` before any SQL runs.
+- `AsSplitQueryOptions` is removed: lots of roots are sized automatically (at most 1,000 roots, and 2,000 ÷ fetched
+  collections roots per round trip).
+- Refused with a `NotSupportedException` before any SQL runs: operators outside the allow-list (`Where`, `OrderBy`,
+  `OrderByDescending`, `ThenBy`, `ThenByDescending`, `Skip`, `Take`, `Distinct`, `Fetch`, `FetchMany`, `ThenFetch`,
+  `ThenFetchMany`), `FetchLazyProperties`, queries not created by `ISession.Query<T>()`, queries on a collection
+  (`order.Lines.AsQueryable()`), LINQ providers other than NHibernate's default, stateless sessions, and a
+  collection fetched with `Fetch` or `ThenFetch` instead of `FetchMany` or `ThenFetchMany`.
+- Collections below the roots are loaded by querying their owners: an owner hidden by its own class filter (a
+  soft-deleted customer still referenced by an order) leaves its collections to lazy loading.
 
 ### Added
 - Every collection kind: sets, bags, lists, idbags, many-to-many, element collections, maps, unidirectional
-  one-to-many; roots with composite keys. Collections with `order-by` or `where` in the mapping are no longer
-  refused: NHibernate's fetch applies them.
+  one-to-many, at any depth, in self-referencing trees and class hierarchies; roots and owners with composite keys.
+  Collections with `order-by` or `where` in the mapping are no longer refused: NHibernate's fetch applies them.
 - Collections under shared owners (`Fetch(o => o.Customer).ThenFetchMany(c => c.Contacts)`) and bags in the middle
   of a fetch chain are loaded without duplicates — a single NHibernate fetch query duplicates them.
 - References fetched under a collection are loaded with that collection's query (no N+1).
 - `ToFuture()`: the root query joins the session's batch of futures, so a count and a page share one round trip.
 - `WithOptions(...)` applies to every query the library runs.
-- All collection queries of a lot travel in one round trip: a page takes two round trips whatever the number of
-  collections.
+- All collection queries of a lot travel in one round trip: a page that fits in one lot takes two round trips
+  whatever the number of collections.
+- `First`, `Single` and their variants keep a `Take` of the caller's own (`OrderByDescending(...).Take(1)`
+  then `Single()` returns the row instead of throwing).
 
 ### Removed
 - The replacement query provider, the manual collection initializer, the mapping validator and the reflection

@@ -25,7 +25,7 @@
     
     <!-- Package Settings -->
     <PackageTags>nhibernate;split-query;linq;orm;performance;eager-loading;fetch;cartesian;paging</PackageTags>
-    <PackageReleaseNotes>2.0.0 is a rewrite on NHibernate's public API: NHibernate itself populates every collection. Breaking: AsSplitQuery() now comes last, after Skip/Take, and returns SplitQuery&lt;T&gt; with ToList, First, Single, their OrDefault and async variants and ToFuture; AsSplitQueryOptions is removed. Every collection kind is supported, collections under shared owners load without duplicates, and a page takes two round trips. Migration notes are in the README.</PackageReleaseNotes>
+    <PackageReleaseNotes>2.0.0 is a rewrite on NHibernate's public API: NHibernate itself populates every collection. Breaking: AsSplitQuery() now comes last, after Skip/Take, and returns SplitQuery&lt;T&gt; with ToList, First, Single, their OrDefault and async variants and ToFuture; AsSplitQueryOptions is removed. Every collection kind is supported, collections under shared owners load without duplicates, and a page that fits in one lot takes two round trips. Migration notes are in the README.</PackageReleaseNotes>
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
     

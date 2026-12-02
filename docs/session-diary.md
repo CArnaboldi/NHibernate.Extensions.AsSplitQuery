@@ -156,3 +156,25 @@ Version bumped to 1.1.0 with a full CHANGELOG entry.
 - Hydration still writes NHibernate 5.5 private fields (`WrappedSet`, `WrappedList`, `bag`). Fails
   loudly, not silently, if a future NHibernate renames them — documented in RELEASE_SUMMARY.
 - Session-level filters on child queries are not proven equivalent to a join fetch's behaviour.
+
+## 2026-12-02 — AsSplitQuery 2.0, fase 1: disegno con sole API pubbliche
+
+Worker `assplit-v2` coordinato da `direction`, ramo `v2-public-api`. Brief in `docs/v2/brief.md` (commit `0f3cffe`),
+task TASK-4 (Brainstorming).
+
+- **05:01** Brief salvato e committato; letti dossier, critica Fable e sonda della valutazione del 02/12, codice 1.1.0.
+- **05:08-05:25** Sonda nuova fuori dal repository (cartella temporanea del job): SQL Server `localhost`
+  (`probe_assplit_main`, cancellato a fine corsa) e SQLite, NHibernate 5.7.1 e 5.5.2 (risultati identici), oracolo =
+  lazy load in sessione nuova con firma del grafo che conta i duplicati.
+- Scoperte che cambiano il disegno atteso dal brief:
+  - una query per catena `FetchMany…ThenFetchMany` duplica gli elementi di una bag in mezzo alla catena, e di una bag
+    sotto un proprietario condiviso (`Fetch(Customer).ThenFetchMany(Contacts)`, anche in NHibernate puro);
+  - corretta in tutti i casi: **una query per collezione**, proprietario raggiunto con `Select`/`SelectMany` dalla
+    radice, e interrogato come entità (`Query<TOwner>`) per le bag/liste sotto il primo livello;
+  - radici filtrate come entità (`radici.Contains(x)`) invece che per id: niente metadati, niente riordino, chiavi
+    composite funzionanti;
+  - `Skip/Take` in sottoquery non è traducibile da NHibernate (scartato il «tutto in un batch»);
+  - SQL Server rifiuta oltre 2.100 parametri anche divisi fra query dello stesso batch: lotti di radici.
+- **05:35** Disegno scritto in `docs/v2/disegno.md`; registro `docs/decisioni-utente.md` (U1-U3). Decisioni aperte
+  D1-D5 (test, target .NET, sessione per la forma «proprietario come entità», modo filtro, task-3). Stima fase 2:
+  ~7 h senza test, ~10,3 h con test. In attesa della scelta dei test e del via.

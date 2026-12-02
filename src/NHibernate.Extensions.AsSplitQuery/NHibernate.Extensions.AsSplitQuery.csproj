@@ -8,12 +8,12 @@
     
     <!-- Package Metadata -->
     <PackageId>NHibernate.Extensions.AsSplitQuery</PackageId>
-    <Version>1.1.0</Version>
+    <Version>2.0.0</Version>
     <Authors>CArnaboldi</Authors>
     <Company>CArnaboldi</Company>
     <Product>NHibernate.Extensions.AsSplitQuery</Product>
     <Title>NHibernate AsSplitQuery Extension</Title>
-    <Description>Prevent cartesian explosion in NHibernate LINQ queries when eager loading multiple collections. Similar to Entity Framework Core's AsSplitQuery(), this library loads each fetched collection with its own query, so the rows transferred grow with the sum of the collection sizes instead of their product. Works with FetchMany, ThenFetchMany, and all LINQ operators including First, Single, ToList and their async variants. Mappings a split query cannot reproduce faithfully are rejected with an explicit exception rather than hydrated with different contents.</Description>
+    <Description>Eager-load any NHibernate LINQ graph with paging and without cartesian explosion. Like Entity Framework Core's AsSplitQuery(), the roots are loaded with their filters, ordering and paging, then each fetched collection with a query of its own, populated by NHibernate's own FetchMany: only NHibernate's public API is used. Fetch, FetchMany, ThenFetch and ThenFetchMany at any depth; sets, bags, lists, many-to-many, element collections and maps; futures, WithOptions and async. Unsupported query shapes are refused with an explicit exception before any SQL runs.</Description>
     <Copyright>Copyright © 2025 CArnaboldi</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     
@@ -24,8 +24,8 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     
     <!-- Package Settings -->
-    <PackageTags>nhibernate;split-query;linq;orm;performance;eager-loading;fetch;cartesian;optimization</PackageTags>
-    <PackageReleaseNotes>1.1.0 fixes a defect that corrupted the session: a hydrated collection was left without its snapshot, so flushing after a split query threw AssertionFailure. Parent identifiers are now batched, async execution is genuinely asynchronous, scalar and projection queries no longer throw, reference fetches stay in the root query, and mappings that cannot be split faithfully are refused explicitly. See docs/CHANGELOG.md.</PackageReleaseNotes>
+    <PackageTags>nhibernate;split-query;linq;orm;performance;eager-loading;fetch;cartesian;paging</PackageTags>
+    <PackageReleaseNotes>2.0.0 is a rewrite on NHibernate's public API: NHibernate itself populates every collection. Breaking: AsSplitQuery() now comes last, after Skip/Take, and returns SplitQuery&lt;T&gt; with ToList, First, Single, their OrDefault and async variants and ToFuture; AsSplitQueryOptions is removed. Every collection kind is supported, collections under shared owners load without duplicates, and a page takes two round trips. Migration notes are in the README.</PackageReleaseNotes>
     <PackageRequireLicenseAcceptance>false</PackageRequireLicenseAcceptance>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
     

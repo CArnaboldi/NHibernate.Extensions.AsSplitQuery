@@ -169,9 +169,9 @@ dotnet pack -c Release
 
 - **Shell**: Git Bash (Unix). NEVER use `nul` — always use `/dev/null`.
 - **Platform**: Windows with Unix-style paths in shell commands.
-- **Target framework**: net8.0 (library), net9.0 (tests)
+- **Target framework**: net8.0 (library), net10.0 (tests); NHibernate 5.7.1 in tests, `-p:NHibernateVersion=5.5.2` for the oldest supported
 - **Test framework**: xUnit + FluentAssertions
-- **Test DB**: SQLite (in-memory via System.Data.SQLite.Core)
+- **Test DB**: SQLite temporary file by default; SQL Server when `ASSPLIT_TEST_SQLSERVER` holds a connection string to `master` (database `probe_assplit_t…`, dropped at the end)
 
 ---
 

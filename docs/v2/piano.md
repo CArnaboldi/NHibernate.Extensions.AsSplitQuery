@@ -164,7 +164,7 @@ Take 20, `Fetch(o => o.Customer)`: radici = query semplice, `Customer` inizializ
 `BagIsLoaded` (`Notes`), `ListIsLoaded` (`Steps`), `ManyToManyIsLoaded` (`Tags`),
 `SiblingCollectionsTakeOneQueryEachInOneTrip` (le quattro insieme: oracolo + 2 viaggi),
 `ReferenceUnderCollectionComesWithIt` (`FetchMany(Lines).ThenFetch(Product)`: oracolo su `Lines.Product`, 2 viaggi),
-`FilterOnTheCollectionDoesNotTrimIt` (`Where(o => o.Lines.Any(l => l.Qty > 3))` + `FetchMany(Lines)`).
+`FilterOnTheCollectionLoadsItWhole` (`Where(o => o.Lines.Any(l => l.Qty > 3))` + `FetchMany(Lines)`).
 
 - [ ] Rossi (lo scheletro non carica collezioni: firma lazy diversa o istruzioni durante la firma).
 - [ ] `QueryableMethods`, `SplitQueryEdgeBuilder.Build` per nodi con `Parent == null`: `sorgente.Where(r => lotto.Contains(r)).FetchMany(C)` + `ThenFetch` per ogni catena di reference sotto C.

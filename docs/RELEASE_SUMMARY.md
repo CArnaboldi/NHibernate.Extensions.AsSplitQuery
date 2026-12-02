@@ -1,13 +1,14 @@
 # Release Summary
 
-Current state of the package. For the change history see [CHANGELOG.md](CHANGELOG.md).
+Current state of the package. For the change history see [CHANGELOG.md](CHANGELOG.md); for usage, the
+[README](../README.md).
 
 ## Package
 
 | | |
 |---|---|
 | Package ID | NHibernate.Extensions.AsSplitQuery |
-| Version | 1.1.0 |
+| Version | 2.0.0 (not yet released) |
 | Target framework | net8.0 |
 | NHibernate | 5.5.2 or higher |
 | License | MIT |
@@ -15,52 +16,21 @@ Current state of the package. For the change history see [CHANGELOG.md](CHANGELO
 
 ## What It Does
 
-`AsSplitQuery()` makes an NHibernate LINQ query load each eagerly fetched collection with its own
-statement instead of a join. The rows transferred grow with the sum of the collection sizes rather
-than their product, and paging applies to root entities rather than to joined rows.
-
-## What Works
-
-- `FetchMany` / `ThenFetchMany` at any depth, and any number of sibling fetch paths
-- All terminal operators: `ToList`, `First`, `FirstOrDefault`, `Single`, `SingleOrDefault`, and
-  their async variants — asynchronous execution is genuinely asynchronous
-- `Where`, `OrderBy`, `Skip`, `Take`
-- Scalar and projection queries (`Count`, `Any`, `Select`), executed directly
-- Reference fetches (`Fetch`, `ThenFetch`), kept in the root query
-- Collection fetches nested under a reference fetch
-- Transactions, dirty checking, rollback: hydration leaves the persistence context in the state
-  NHibernate's own collection loader would have left it in, so flushing after a split query writes
-  nothing the caller did not change
-- Large result sets: parent identifiers are batched, so no statement exceeds the database's
-  parameter limit
-
-## What Is Refused
-
-Any mapping whose contents a plain child query could not reproduce is rejected with a
-`NotSupportedException` naming the collection and the reason — never hydrated with different
-contents:
-
-unidirectional one-to-many, many-to-many, element collections, arrays, indexed collections (list
-with an index column, map), composite foreign keys, and collections carrying `order-by` or a
-`where` fragment in the mapping.
+`AsSplitQuery()` loads the roots of an NHibernate LINQ query with its filters, ordering and paging, then loads each
+fetched collection with a query of its own, filtered on the roots just loaded and populated by NHibernate's own
+`FetchMany`. A page takes two round trips whatever the number of collections.
 
 ## Verification
 
-44 integration tests against real NHibernate on an in-memory SQLite database. Collections are mapped
-**lazy**, so the split path is genuinely exercised, and an interceptor asserts the statements
-actually issued and that a flush after hydration writes nothing.
-
-```bash
-dotnet test
-```
+55 integration tests on SQLite and SQL Server, NHibernate 5.5.2 and 5.7.1. Every supported shape is compared with
+the graph NHibernate's lazy loading produces in a fresh session, bag duplicates included, and walking the loaded
+graph must issue no SQL. One test per refused shape; a source scan keeps NHibernate's implementation namespaces out
+of the library.
 
 ## Known Gaps
 
-1. Collection hydration writes the backing field of NHibernate's persistent collection wrappers by
-   reflection (`WrappedSet`, `WrappedList`, `bag`). These are internals of NHibernate 5.5 and are not
-   part of its public contract; a future NHibernate release could rename them. The failure would be a
-   clear `InvalidOperationException` at query time, not silent corruption, and the suite would catch
-   it on a version bump.
-2. Single target framework (net8.0).
-3. Collection-level filters enabled with `session.EnableFilter` apply to the child query as ordinary
-   entity filters, which is not always identical to how NHibernate applies them to a join fetch.
+1. The one contact beyond public LINQ: for a bag or list below the roots, the owners are queried through a query
+   source built on `DefaultQueryProvider.Session` (a public property). With another LINQ provider that shape is
+   refused.
+2. An owner hidden by its own class filter does not get such a collection eagerly; it loads lazily, correct.
+3. Composite-key roots take one parameter per key column; very large pages can exceed SQL Server's parameter limit.

@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - not yet released
+
+A rewrite on NHibernate's public API only. NHibernate itself populates every collection with its own `FetchMany`;
+the library no longer replaces the query provider, writes collection internals or reflects on NHibernate types.
+
+### Changed (breaking)
+- `AsSplitQuery()` comes last, after `Skip`/`Take`, and returns `SplitQuery<T>`, which offers only `ToList`,
+  `First`, `FirstOrDefault`, `Single`, `SingleOrDefault`, their async variants and `ToFuture`. Operators after it
+  no longer compile; counts and projections run on the plain query.
+- `AsSplitQueryOptions` is removed: lots of roots are sized automatically (at most 1,000 roots and 2,000
+  parameters per round trip).
+- Operators outside the allow-list (`Where`, `OrderBy`, `OrderByDescending`, `ThenBy`, `ThenByDescending`, `Skip`,
+  `Take`, `Distinct`, `Fetch`, `FetchMany`, `ThenFetch`, `ThenFetchMany`), queries not created by
+  `ISession.Query<T>()` and stateless sessions are refused with a `NotSupportedException` before any SQL runs.
+
+### Added
+- Every collection kind: sets, bags, lists, idbags, many-to-many, element collections, maps, unidirectional
+  one-to-many; roots with composite keys. Collections with `order-by` or `where` in the mapping are no longer
+  refused: NHibernate's fetch applies them.
+- Collections under shared owners (`Fetch(o => o.Customer).ThenFetchMany(c => c.Contacts)`) and bags in the middle
+  of a fetch chain are loaded without duplicates — a single NHibernate fetch query duplicates them.
+- References fetched under a collection are loaded with that collection's query (no N+1).
+- `ToFuture()`: the root query joins the session's batch of futures, so a count and a page share one round trip.
+- `WithOptions(...)` applies to every query the library runs.
+- All collection queries of a lot travel in one round trip: a page takes two round trips whatever the number of
+  collections.
+
+### Removed
+- The replacement query provider, the manual collection initializer, the mapping validator and the reflection
+  caches of 1.x.
+
 ## [1.1.0] - 2026-08-28
 
 Correctness release. The 1.0.0 test suite mapped every collection `NoLazy`, so the collections were
@@ -90,5 +121,6 @@ the realistic case — exposed the defects below.
 - Requires NHibernate 5.5.0 or higher
 
 [Unreleased]: https://github.com/CArnaboldi/NHibernate.Extensions.AsSplitQuery/compare/v1.1.0...HEAD
+[2.0.0]: https://github.com/CArnaboldi/NHibernate.Extensions.AsSplitQuery/compare/v1.1.0...v2-public-api
 [1.1.0]: https://github.com/CArnaboldi/NHibernate.Extensions.AsSplitQuery/releases/tag/v1.1.0
 [1.0.0]: https://github.com/CArnaboldi/NHibernate.Extensions.AsSplitQuery/releases/tag/v1.0.0

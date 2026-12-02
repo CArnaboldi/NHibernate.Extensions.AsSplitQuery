@@ -85,7 +85,7 @@ This project follows [Semantic Versioning](https://semver.org/):
 To update the version, edit `src/NHibernate.Extensions.AsSplitQuery/NHibernate.Extensions.AsSplitQuery.csproj`:
 
 ```xml
-<Version>1.1.0</Version>
+<Version>2.0.0</Version>
 ```
 
 ## Local Testing Before Publishing

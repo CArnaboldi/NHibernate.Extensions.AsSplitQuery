@@ -39,7 +39,7 @@ public class FirstLevelCollectionTests(TestDatabase database)
     }
 
     [Fact]
-    public void FilterOnTheCollectionDoesNotTrimIt()
+    public void FilterOnTheCollectionLoadsItWhole()
     {
         GraphOracle.AssertSplitMatchesLazyLoad(database,
             s => s.Query<Order>().Where(o => o.Lines.Any(l => l.Qty > 7)).OrderBy(o => o.Id).Take(50),

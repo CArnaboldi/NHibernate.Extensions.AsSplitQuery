@@ -201,3 +201,24 @@ Piano in `docs/v2/piano.md` (T1-T7), task TASK-4 In Progress. Codice della libre
   saltando gli archi profondi; sabotaggi: senza la forma «proprietario» `BagUnderASharedOwner` fallisce (duplicati,
   caso G7), senza archi `CompositeKeyRoot` fallisce. Suite 30/30 su SQLite e su SQL Server (`probe_assplit_t…`
   cancellato, verificato 0 database rimasti).
+- **05:57 T5** (`4e0517b`): lotti (≤ 1.000 radici, ≤ 2.000 parametri per viaggio), `First`/`Single` e varianti,
+  async, `ToFuture`. Esecuzione su `query.Provider` e non sul provider della costante: `WithOptions` crea un provider
+  nuovo e lascia la costante col vecchio; sabotaggio (provider della costante) → test read-only rosso. 46/46.
+- **05:59 T6** (`c4c2f5c`): semantica di sessione e collezioni di valori, idbag, mappa. Flush e «collezione sporca»
+  passano per costruzione: visti rossi con rotture minime (archi saltati → 5 oracoli rossi; `Tags` sostituita dopo
+  il caricamento → flush sporco; `Refresh` delle radici → modifica non salvata persa). Il test «modifiche dopo il
+  caricamento» confronta col flush dopo un lazy load (NHibernate fa una SELECT in più sugli id assegnati). 54/54.
+- **06:02 T7** (`ebb5273`): guardia sul sorgente (namespace interni di NHibernate, `BindingFlags`, riflessione per
+  nome), vista rossa con un `using NHibernate.Engine;` piantato. 55/55 su SQLite con NHibernate 5.7.1 e 5.5.2 (dll
+  5.5.2 verificata) e su SQL Server (0 database `probe_assplit` rimasti).
+- **06:04 Misure** (sonda fuori dal repo, libreria vera, SQL Server, 1.000 ordini, 11 collezioni, seconda esecuzione):
+  pagina da 50 col grafo intero 2 viaggi / 2.703 righe / 143 KB / 61 ms; conteggio + pagina con `ToFuture` 2 viaggi /
+  363 righe / 23 KB; 1.000 radici senza paging 7 viaggi / 55.419 righe / 2,9 MB; pagina async come la sincrona.
+- **06:05 Documentazione**: README, EXAMPLES, CHANGELOG (2.0.0 non rilasciata, migrazione nel README),
+  RELEASE_SUMMARY, csproj 2.0.0 (descrizione e note di rilascio); `dotnet pack -c Release` riuscito fuori dal repo,
+  XML del pacchetto senza sigle interne. Il test del filtro sulla collezione ora si chiama
+  `FilterOnTheCollectionLoadsItWhole`. TASK-4 in Review; handoff in `docs/v2/handoff.md`.
+
+**Riepilogo fase 2.** Test: 55 aggiunti o adattati (oracolo per ogni forma supportata, uno per forma rifiutata,
+semantica di sessione, guardia); 44 test 1.x tolti (mappatura nel piano). Restano all'utente: revisione, merge su
+`main`, tag, pubblicazione NuGet.

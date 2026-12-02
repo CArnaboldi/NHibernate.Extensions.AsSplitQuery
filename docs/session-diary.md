@@ -159,11 +159,10 @@ Version bumped to 1.1.0 with a full CHANGELOG entry.
 
 ## 2026-12-02 — AsSplitQuery 2.0, fase 1: disegno con sole API pubbliche
 
-Worker `assplit-v2` coordinato da `direction`, ramo `v2-public-api`. Brief in `docs/v2/brief.md` (commit `0f3cffe`),
-task TASK-4 (Brainstorming).
+Ramo `v2-public-api`. Brief in `docs/v2/brief.md`, task TASK-4.
 
-- **05:01** Brief salvato e committato; letti dossier, critica Fable e sonda della valutazione del 02/12, codice 1.1.0.
-- **05:08-05:25** Sonda nuova fuori dal repository (cartella temporanea del job): SQL Server `localhost`
+- **05:01** Brief salvato e committato; letti una valutazione precedente della 1.1.0 (non pubblicata) e il codice 1.1.0.
+- **05:08-05:25** Sonda nuova fuori dal repository (cartella temporanea): SQL Server `localhost`
   (`probe_assplit_main`, cancellato a fine corsa) e SQLite, NHibernate 5.7.1 e 5.5.2 (risultati identici), oracolo =
   lazy load in sessione nuova con firma del grafo che conta i duplicati.
 - Scoperte che cambiano il disegno atteso dal brief:
@@ -178,3 +177,8 @@ task TASK-4 (Brainstorming).
 - **05:28** Disegno scritto in `docs/v2/disegno.md`; registro `docs/decisioni-utente.md` (U1-U3). Decisioni aperte
   D1-D5 (test, target .NET, sessione per la forma «proprietario come entità», modo filtro, task-3). Stima fase 2:
   ~7 h senza test, ~10,3 h con test. In attesa della scelta dei test e del via.
+- **06:00** Decisioni D2-D5 prese (net8.0 con test su net10.0; sessione da `DefaultQueryProvider.Session`; modo filtro
+  fuori dalla 2.0; task-3 a parte).
+- **06:20** D1: test sì (U4). Pulizia: il repository è pubblico (U5), tolti dai documenti del ramo i riferimenti a
+  contesti esterni alla libreria; brief riscritto come brief tecnico; task-3 riscritto come convenzione del progetto.
+  Commit nuovo, storia non riscritta.

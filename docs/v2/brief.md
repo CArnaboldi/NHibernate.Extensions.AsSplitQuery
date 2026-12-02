@@ -1,15 +1,43 @@
-Sei il worker assplit-v2, effort assplit-v2, coordinato dalla sessione direction. È un progetto PERSONALE e open dell'utente (NHibernate.Extensions.AsSplitQuery, licenza MIT, «è e sarà una libreria open»): l'utente, 02/12, «ti do il pieno permesso di lavorare sul mio repository». Lavori in questo repository, ramo v2-public-api (già creato), commit e push consentiti su questo ramo; mai merge su main, mai pubblicazione su NuGet, mai tag: quelle restano all'utente.
+# AsSplitQuery 2.0 — brief tecnico
 
-PRIMO PASSO: salva questo brief alla lettera in docs/v2/brief.md e committalo. Leggi il protocollo C:\Progetti.GIT\TRIM.Direction\protocol\worker-protocol.md e seguilo (messaggi ADOTTATO, TAPPA, DOMANDA, BLOCCATO, FINITO via SendMessage a direction; ore reali). Al via ADOTTATO con la taglia.
+Ramo `v2-public-api`. Licenza MIT: la libreria è e resta open. Merge su `main`, tag e pubblicazione su NuGet restano
+al proprietario del repository.
 
-OBIETTIVO: AsSplitQuery 2.0 con SOLE API pubbliche di NHibernate. Parole dell'utente (02/12): «siamo sicuri che non ci sia margine per rendere sicura l'implementazione di as spit query, facendole usare solo api pubbliche di nhibernate (capisco che questo magari voglia dire ribaltare pesantemente quella libreria) in modo da renderla teoricamente molto più robusta a piccole variazioni di nhibernate stesso?» e «l'implementazione che immagino dovrebbe essere tale per cui il fatto di fere fetchmany e fetch liberamente potendo applicare il paging con skip e take, in qualisasi query, a prescindere da smartrepo, dovrebbe essere semplice». Scopo: Fetch/FetchMany/ThenFetch/ThenFetchMany liberi + Where/OrderBy/Skip/Take sulle RADICI, nessun figlio o nipote perso, niente prodotto cartesiano fra collezioni sorelle, niente N+1.
+## Obiettivo
 
-FONTI DA LEGGERE PRIMA: valutazione C:\Progetti.GIT\TRIM.Direction\docs\analisi\2026-12-02-paging-splitquery\dossier.md (§3 misure, §5 audit A1-A10 della 1.1.0) e critica-fable.md nella stessa cartella; la sonda in sonde/ProbeSplitPaging (Variants.cs: V2 = id della pagina, poi una Query<Radice>().Where(ids.Contains(Id)).FetchMany(ramo) per ramo, tutte in ToFuture).
+Riscrivere AsSplitQuery usando **solo API pubbliche di NHibernate**, così che piccole variazioni interne di NHibernate
+non la rompano. Con una sola chiamata, qualsiasi query LINQ di NHibernate deve poter usare liberamente `Fetch`,
+`FetchMany`, `ThenFetch`, `ThenFetchMany` insieme a `Where`, `OrderBy`, `Skip`, `Take` sulle **radici**:
 
-DISEGNO ATTESO (verificalo, non darlo per vero): tieni l'analisi dell'albero dell'espressione; togli provider sostitutivo, CollectionInitializer, CollectionFetchValidator, ogni riflessione su interni e campi privati, cast a classi di implementazione (SessionFactoryImpl, AbstractCollectionPersister ecc.). Esecuzione: query radice senza fetch con i suoi operatori e paging -> id (chiave via ISessionFactory.GetClassMetadata, API pubblica); per ogni ramo FetchMany (con i suoi ThenFetch/ThenFetchMany in catena) una query sulla radice filtrata per id, in futures; ordine delle radici dagli id; le collezioni le popola NHibernate. Forme di query non riconosciute (Select prima dei fetch, GroupBy, join espliciti, chiavi composite...) = eccezione esplicita, mai esecuzione sbagliata in silenzio. ToFuture/WithOptions/async devono funzionare o essere rifiutati esplicitamente. Pagine oltre ~2000 id spezzate. Variante da valutare e misurare: batch fetching pubblico (batch-size / NHibernateUtil.Initialize), che trasferisce solo le righe figlie. API pubblica generica, nessun riferimento a TRIM o SmartRepo nel codice o nei testi del pacchetto.
+- nessun figlio o nipote perso;
+- niente prodotto cartesiano fra collezioni sorelle;
+- niente N+1.
 
-PROVE: SQL Server localhost (database solo con prefisso probe_assplit_, cancellati a fine prova) oltre a SQLite; NHibernate 5.7.1 (quella della libreria TRIM) e valuta il target .NET (oggi net8.0; la libreria TRIM è su .NET 10). Oracolo: lo stesso grafo caricato da NHibernate senza AsSplitQuery (lazy load). Casi: bag, set, list, many-to-many, rami sorelli in profondità (stesso livello intermedio in due rami), collezioni già caricate e modificate in sessione, filtro di classe (es. tenant), flush pulito dopo il caricamento, reference sotto collezione, futures, opzioni di query, pagine grandi. Misure di byte e viaggi per futures e batch fetching.
+## Vincoli
 
-TEST: la scelta dei test spetta all'utente e non è ancora data: FASE 1 = solo disegno, scritto in docs/v2/disegno.md (forme supportate e rifiutate, algoritmo, varianti, rischi, stima in ore reali = stima umana / 3); poi TAPPA e ti fermi. Il direttore ti porta la scelta dei test (TDD o no) e il via alla fase 2 (implementazione).
+- Via provider sostitutivo, inizializzazione manuale delle collezioni, validatori su campi privati, riflessione su
+  interni, cast a classi di implementazione (`SessionFactoryImpl`, `AbstractCollectionPersister`, …). Si tiene
+  l'analisi dell'albero dell'espressione.
+- Le collezioni le popola NHibernate con le sue query.
+- Le forme di query non riconosciute (`Select` prima dei fetch, `GroupBy`, join espliciti, …) sollevano un'eccezione
+  esplicita: mai un'esecuzione sbagliata in silenzio.
+- `ToFuture`, `WithOptions` e le varianti async funzionano o sono rifiutate esplicitamente.
+- Pagine oltre ~2.000 radici spezzate in lotti.
+- Da valutare e misurare: batch fetching pubblico (`batch-size`, `NHibernateUtil.Initialize`).
+- API pubblica generica: nessun riferimento a prodotti o clienti specifici nel codice e nei testi del pacchetto.
 
-VINCOLI: niente materiali aziendali TRIM nel repository (nessun riferimento a clienti, Portale, segreti); in TRIM.Direction non scrivi nulla. Build e suite a priorità BelowNormal, niente tail -f in background. Soglia di contesto ~300k: oltre, handoff in docs/v2/handoff.md e TAPPA. Taglia attesa complessiva ~7-8 h.
+## Prove
+
+- SQL Server `localhost` (solo database con prefisso `probe_assplit_`, cancellati a fine prova) e SQLite.
+- NHibernate 5.7.1 (più la versione minima supportata); target .NET da valutare (oggi `net8.0`).
+- Oracolo: lo stesso grafo caricato da NHibernate senza AsSplitQuery (lazy load).
+- Casi: bag, set, list, many-to-many, rami sorelli in profondità (stesso livello intermedio in due rami), collezioni
+  già caricate e modificate in sessione, filtro di classe (es. tenant), flush pulito dopo il caricamento, reference
+  sotto una collezione, futures, opzioni di query, pagine grandi. Misure di byte e viaggi per futures e batch fetching.
+
+## Fasi
+
+1. Disegno in [disegno.md](disegno.md): forme supportate e rifiutate, algoritmo, varianti, rischi, stima.
+2. Implementazione, dopo la scelta sui test (registro: [../decisioni-utente.md](../decisioni-utente.md), U4).
+
+Build e suite a priorità bassa (BelowNormal): il PC è condiviso con altro lavoro.

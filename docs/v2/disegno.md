@@ -1,11 +1,12 @@
 # AsSplitQuery 2.0 — disegno (fase 1)
 
-2026-12-02, worker `assplit-v2`, ramo `v2-public-api`. Stato: **proposta**; D2-D5 decise dal direttore il 02/12
-(§12), in attesa della scelta dei test (D1, utente) e del via alla fase 2. Brief: [brief.md](brief.md). Registro delle decisioni dell'utente: [../decisioni-utente.md](../decisioni-utente.md).
+2026-12-02, ramo `v2-public-api`. Stato: **approvato**; decisioni D1-D5 prese il 02/12 (§12), fase 2 in corso
+(piano: [piano.md](piano.md)). Brief: [brief.md](brief.md). Registro delle decisioni del proprietario:
+[../decisioni-utente.md](../decisioni-utente.md).
 
-Fonti lette: valutazione `TRIM.Direction/docs/analisi/2026-12-02-paging-splitquery/` (`dossier.md` §3 e §5,
-`critica-fable.md`, sonda `sonde/ProbeSplitPaging`), codice 1.1.0 di questo repository (`6dd37f4`).
-Sonda nuova di questa fase (fuori dal repository, nella cartella temporanea del job: `Probe.csproj`, mapping hbm,
+Fonti lette: una valutazione precedente della 1.1.0 (non pubblicata: audit dei punti A1-A10 citati in §3, misure di
+una sonda su paging e futures), codice 1.1.0 di questo repository (`6dd37f4`).
+Sonda nuova di questa fase (fuori dal repository, in una cartella temporanea: `Probe.csproj`, mapping hbm,
 1.000 ordini con set, bag, list, many-to-many, tre livelli, chiave composita, filtro di classe): SQL Server 2022
 `localhost` (database `probe_assplit_main`, creato e cancellato dalla sonda) e SQLite su file; **NHibernate 5.7.1 e
 5.5.2 con risultati identici**; .NET 10.0.14. Oracolo: lo stesso grafo caricato per lazy load in una sessione nuova
@@ -40,17 +41,18 @@ una corsa su `localhost`: servono a confrontare le vie, non come tempi assoluti.
 
 ## 1. Decisioni dell'utente coperte
 
-| Voce del registro (parole dell'utente, 02/12) | Criterio |
+| Voce del registro (02/12) | Criterio |
 |---|---|
 | U1 «rendere sicura l'implementazione di as split query, facendole usare solo api pubbliche di nhibernate (capisco che questo magari voglia dire ribaltare pesantemente quella libreria) in modo da renderla teoricamente molto più robusta a piccole variazioni di nhibernate stesso» | AC5, AC11; §3 (cosa sparisce), §7 (superficie usata), D3 |
-| U2 «il fatto di fere fetchmany e fetch liberamente potendo applicare il paging con skip e take, in qualisasi query, a prescindere da smartrepo, dovrebbe essere semplice» | AC1, AC2, AC3, AC4, AC7; §2 (API in una riga), AC10 (nessun legame con prodotti specifici) |
-| U3 (dal brief) «è e sarà una libreria open» | AC10 |
+| U2 (parafrasi) fare `FetchMany` e `Fetch` liberamente, applicando il paging con `Skip` e `Take`, in qualsiasi query e indipendentemente dal codice che la costruisce, deve essere semplice | AC1, AC2, AC3, AC4, AC7; §2 (API in una riga), AC10 (nessun legame con prodotti specifici) |
+| U3 «è e sarà una libreria open» | AC10 |
+| U4 test in fase 2 | §10 (P5), §11 |
 
 Assunzione che lega il costruito alle parole: «solo api pubbliche» = tipi e membri `public` di NHibernate usati per lo
 scopo per cui sono pubblici, senza riflessione, senza leggere stato interno e senza replicare a mano il caricamento
 delle collezioni. `DefaultQueryProvider.Session` è pubblica ma porta a `ISessionImplementor` (`NHibernate.Engine`,
-interfaccia SPI): la si passa soltanto al costruttore pubblico di `NhQueryable<T>`, non la si usa. Se il direttore o
-l'utente la considerano fuori da «solo api pubbliche», l'alternativa è in D3 (deciso dal direttore: si usa, §7).
+interfaccia SPI): la si passa soltanto al costruttore pubblico di `NhQueryable<T>`, non la si usa. Le alternative
+sono in D3 (decisa: si usa, §7).
 
 ## 2. API pubblica 2.0
 
@@ -249,8 +251,7 @@ Stima = stima umana / 3. Il fatto della fase 1 è misurato sull'orologio (05:01-
 | P7 Verifica sul percorso vero (la sonda rifatta sulla libreria) e misure finali byte/viaggi | 2 h | 0,7 h |
 | **Totale fase 2** | 21 h / 31 h | **~7 h senza test / ~10,3 h con test** |
 
-Effort intero: ~7,5 h senza test (dentro le 7-8 h del brief); **~11 h con test, +40 %** oltre la taglia del brief
-(regola del ri-perimetro: lo segnalo, decide l'utente con la scelta dei test).
+Effort intero: ~7,5 h senza test; **~11 h con test** (scelti: D1).
 
 ## 11. Criteri di accettazione
 
@@ -272,15 +273,15 @@ Effort intero: ~7,5 h senza test (dentro le 7-8 h del brief); **~11 h con test, 
 - **AC10** Codice, README e metadati del pacchetto non nominano prodotti o clienti specifici.
 - **AC11** Gli stessi risultati su NHibernate 5.5.2 e 5.7.1, SQLite e SQL Server.
 
-## 12. Decisioni aperte
+## 12. Decisioni
 
-| # | Chi | Domanda | Raccomandazione |
-|---|---|---|---|
-| D1 | utente | Test sì/no (TDD) per la fase 2 | **aperta**; raccomandato sì: l'oracolo della sonda è già il test giusto (AC2), e i 49 test 1.x provano interni che spariscono |
-| D2 | direttore | Target del pacchetto: `net8.0` o anche `netstandard2.0` | **decisa 2026-12-02**: `net8.0`, test su `net10.0`, `NHibernate >= 5.5.2` |
-| D3 | direttore | Forma «proprietario come entità»: (a) sessione da `DefaultQueryProvider.Session`; (b) parametro esplicito `AsSplitQuery(session)`; (c) rifiutare le bag/liste sotto il primo livello | **decisa 2026-12-02**: (a), con eccezione esplicita se il provider non è un `DefaultQueryProvider` (§7) |
-| D4 | direttore | Modo filtro per le query senza paging (1 viaggio invece di 1 + lotti) | **decisa 2026-12-02**: fuori dalla 2.0; possibile evoluzione (§6, misura O1/O2) |
-| D5 | direttore | `backlog/tasks/task-3` (direttive di squadra sui test, riferimenti aziendali) | **decisa 2026-12-02**: resta com'è, fuori da questo lavoro; la porta il direttore all'utente |
+| # | Domanda | Esito (2026-12-02) |
+|---|---|---|
+| D1 | Test sì/no (TDD) per la fase 2 | **sì** (registro U4): oracolo per ogni forma supportata, un test per ogni forma rifiutata |
+| D2 | Target del pacchetto: `net8.0` o anche `netstandard2.0` | `net8.0`, test su `net10.0`, `NHibernate >= 5.5.2` |
+| D3 | Forma «proprietario come entità»: (a) sessione da `DefaultQueryProvider.Session`; (b) parametro esplicito `AsSplitQuery(session)`; (c) rifiutare le bag/liste sotto il primo livello | (a), con eccezione esplicita se il provider non è un `DefaultQueryProvider` (§7) |
+| D4 | Modo filtro per le query senza paging (1 viaggio invece di 1 + lotti) | fuori dalla 2.0; possibile evoluzione (§6, misura O1/O2) |
+| D5 | `backlog/tasks/task-3` (convenzione sui test per CLAUDE.md e documentazione) | resta un task a parte, fuori da questo lavoro |
 
 ## 13. Assunzioni
 

@@ -25,7 +25,22 @@ internal static class SplitQueryAnalyzer
         foreach (var call in calls)
             chain = _readCall(call, topLevel, chain);
 
-        return new SplitQueryShape(_rootExpression(source, calls), query.Provider, source, _collections(topLevel));
+        var collections = _collections(topLevel);
+        _ensureOwnerQueriesArePossible(collections, query.Provider);
+        return new SplitQueryShape(_rootExpression(source, calls), query.Provider, source, collections);
+    }
+
+    /// <summary>
+    /// A query on the owners of a collection needs a query source of their type, which only NHibernate's default
+    /// provider can give (through the session it carries).
+    /// </summary>
+    private static void _ensureOwnerQueriesArePossible(List<FetchNode> collections, IQueryProvider provider)
+    {
+        if (provider is DefaultQueryProvider) return;
+        var collection = collections.Find(c => c.RequiresOwnerQuery);
+        if (collection == null) return;
+        throw new NotSupportedException(
+            $"AsSplitQuery() loads '{collection.OwnerType.Name}.{collection.Member.Name}' by querying its owners as entities, which requires NHibernate's default LINQ provider; this query uses '{provider.GetType().FullName}'.");
     }
 
     private static List<MethodCallExpression> _callsInSourceOrder(Expression expression, out ConstantExpression source)

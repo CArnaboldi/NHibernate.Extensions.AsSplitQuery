@@ -18,6 +18,7 @@ internal static class QueryableMethods
     private static readonly MethodInfo _enumerableContains = _definition(() => Enumerable.Contains<object>(null!, null!));
     private static readonly MethodInfo _fetchMany = _definition(() => EagerFetchingExtensionMethods.FetchMany<object, object>(null!, null!));
     private static readonly MethodInfo _thenFetch = _definition(() => EagerFetchingExtensionMethods.ThenFetch<object, object, object>(null!, null!));
+    private static readonly MethodInfo _querySource = _definition(() => _newQuerySource<object>(null!));
 
     /// <summary><c>source.Where(x => values.Contains(x))</c>, with <paramref name="values"/> sent as query parameters.</summary>
     public static Expression WhereIn(Expression source, System.Type elementType, IReadOnlyList<object> values)
@@ -54,9 +55,20 @@ internal static class QueryableMethods
     public static Expression ThenFetch(Expression fetchRequest, System.Type queried, System.Type fetched, FetchNode reference)
         => Expression.Call(_thenFetch.MakeGenericMethod(queried, fetched, reference.RelatedType), fetchRequest, Expression.Quote(reference.Selector));
 
+    /// <summary>
+    /// A query source for <paramref name="elementType"/> on the session of <paramref name="provider"/>: the same
+    /// <c>NhQueryable</c> that <c>ISession.Query&lt;T&gt;()</c> creates.
+    /// </summary>
+    public static ConstantExpression QuerySource(System.Type elementType, DefaultQueryProvider provider)
+        => Expression.Constant(_querySource.MakeGenericMethod(elementType).Invoke(null, new object[] { provider })!);
+
     /// <summary>Registers <paramref name="query"/> in the session's batch of futures.</summary>
     public static IFutureLoad ToFuture(IQueryable query)
         => (IFutureLoad)Activator.CreateInstance(typeof(FutureLoad<>).MakeGenericType(query.ElementType), query)!;
+
+    // DefaultQueryProvider.Session is the one contact with NHibernate beyond public LINQ: the session is only handed
+    // to NhQueryable's public constructor, the way ISession.Query<T>() does.
+    private static IQueryable<T> _newQuerySource<T>(DefaultQueryProvider provider) => new NhQueryable<T>(provider.Session);
 
     // A call returning a value type is wrapped in a boxing conversion; one returning a reference type is not.
     private static MethodInfo _definition(Expression<Func<object>> call)

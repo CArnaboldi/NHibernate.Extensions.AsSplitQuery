@@ -1,17 +1,41 @@
 using System.Linq.Expressions;
+using NHibernate.Linq;
 
 namespace NHibernate.Extensions.AsSplitQuery;
 
 /// <summary>
-/// Builds the query that loads one fetched collection for a lot of roots: it starts from the roots, fetches the
-/// collection with NHibernate's own <c>FetchMany</c>, and brings along the references fetched under it.
+/// Builds the query that loads one fetched collection for a lot of roots: it starts from the roots, walks the
+/// caller's own selectors down to the collection's owners, fetches the collection with NHibernate's
+/// <c>FetchMany</c>, and brings along the references fetched under it.
 /// </summary>
 internal static class SplitQueryEdgeBuilder
 {
     public static IQueryable Build(SplitQueryShape shape, FetchNode collection, IReadOnlyList<object> lot)
     {
         var roots = QueryableMethods.WhereIn(shape.Source, ((IQueryable)shape.Source.Value!).ElementType, lot);
-        return shape.Provider.CreateQuery(_fetchWithReferences(roots, collection));
+        var owners = _ownersPath(roots, collection);
+        if (collection.RequiresOwnerQuery)
+        {
+            // The path can reach the same owner more than once: the query starts from the owners themselves,
+            // distinct by construction, and keeps the path as a subquery filter.
+            var ownerSource = QueryableMethods.QuerySource(collection.OwnerType, (DefaultQueryProvider)shape.Provider);
+            owners = QueryableMethods.WhereInSubquery(ownerSource, owners, collection.OwnerType);
+        }
+        return shape.Provider.CreateQuery(_fetchWithReferences(owners, collection));
+    }
+
+    /// <summary>The roots mapped to the owners of <paramref name="collection"/>: Select per reference, SelectMany per collection.</summary>
+    private static Expression _ownersPath(Expression roots, FetchNode collection)
+    {
+        var ancestors = new List<FetchNode>();
+        for (var node = collection.Parent; node != null; node = node.Parent) ancestors.Insert(0, node);
+
+        var path = roots;
+        foreach (var ancestor in ancestors)
+            path = ancestor.IsCollection
+                ? QueryableMethods.SelectMany(path, ancestor.Selector, ancestor.RelatedType)
+                : QueryableMethods.Select(path, ancestor.Selector);
+        return path;
     }
 
     /// <summary>
